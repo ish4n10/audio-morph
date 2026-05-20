@@ -9,8 +9,12 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
 from src.audio_io import load_audio, save_audio
-from src.config import DEFAULT_BASS_CUTOFF_HZ
-from src.effects import apply_bass_boost, apply_equalizer
+from src.config import (
+    DEFAULT_BASS_CUTOFF_HZ,
+    DEFAULT_REVERB_DECAY_SECONDS,
+    DEFAULT_REVERB_MIX,
+)
+from src.effects import apply_8d, apply_bass_boost, apply_equalizer, apply_reverb
 
 router = APIRouter()
 
@@ -51,8 +55,12 @@ async def render_equalized_audio(
     bass_gain_db: float = Form(0.0),
     bass_cutoff_hz: float = Form(DEFAULT_BASS_CUTOFF_HZ),
     eq_gains: str = Form("0,0,0,0,0,0,0"),
+    reverb_mix: float = Form(DEFAULT_REVERB_MIX),
+    reverb_decay_seconds: float = Form(DEFAULT_REVERB_DECAY_SECONDS),
+    effect_8d_speed: float = Form(0.55),
+    effect_8d_depth: float = Form(0.0),
 ) -> Response:
-    """Render a backend-processed bass boost plus fixed-band EQ preview."""
+    """Render a backend-processed bass boost, EQ, reverb, and optional 8D preview."""
 
     try:
         ensure_preview_dirs()
@@ -68,6 +76,14 @@ async def render_equalized_audio(
         audio, sample_rate = load_audio(upload_path, sample_rate=None, mono=False)
         processed = apply_bass_boost(audio, sample_rate, bass_gain_db, bass_cutoff_hz)
         processed = apply_equalizer(processed, sample_rate, parse_eq_gains(eq_gains))
+        processed = apply_reverb(processed, sample_rate, reverb_mix, reverb_decay_seconds)
+        if effect_8d_depth > 0.0:
+            processed = apply_8d(
+                processed,
+                sample_rate,
+                speed=max(0.05, effect_8d_speed),
+                depth=min(max(effect_8d_depth, 0.0), 1.0),
+            )
         save_audio(output_path, processed, sample_rate)
 
         return FileResponse(
@@ -78,6 +94,10 @@ async def render_equalized_audio(
                 "X-Bass-Gain-Db": f"{bass_gain_db:.2f}",
                 "X-Bass-Cutoff-Hz": f"{bass_cutoff_hz:.2f}",
                 "X-Eq-Gains": eq_gains,
+                "X-Reverb-Mix": f"{reverb_mix:.2f}",
+                "X-Reverb-Decay": f"{reverb_decay_seconds:.2f}",
+                "X-8D-Speed": f"{effect_8d_speed:.2f}",
+                "X-8D-Depth": f"{effect_8d_depth:.2f}",
             },
         )
     except HTTPException:
