@@ -1,0 +1,9 @@
+demucs
+fastapi
+librosa
+numpy
+scipy
+soundfile
+torch
+python-multipart
+uvicorn

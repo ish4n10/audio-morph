@@ -1,0 +1,56 @@
+.appShell {
+  position: relative;
+  overflow: hidden;
+}
+
+.appShell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 14% 10%, rgba(123, 92, 255, 0.1), transparent 24%),
+    radial-gradient(circle at 92% 14%, rgba(92, 136, 255, 0.08), transparent 20%);
+  pointer-events: none;
+}
+
+.wavePanel {
+  position: relative;
+  isolation: isolate;
+}
+
+.waveBars {
+  display: grid;
+  grid-template-columns: repeat(160, minmax(0, 1fr));
+  align-items: center;
+  gap: 3px;
+}
+
+.waveTall {
+  height: 160px;
+}
+
+.waveBar {
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(129, 105, 255, 0.18), rgba(129, 105, 255, 0.7));
+}
+
+.eqColumn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.eqTrack {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 210px;
+}
+
+.eqSlider {
+  width: 210px;
+  transform: rotate(-90deg);
+}
