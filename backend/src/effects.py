@@ -1,83 +1,12 @@
-"""Realtime-style effect processors with time-range support."""
+"""Backend audio effect processors used by the current API."""
 
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal import butter, filtfilt, sosfiltfilt
+from scipy.signal import butter, filtfilt
 
-from .audio_io import clamp_time_range, ensure_mono, ensure_stereo, safe_normalize
-from .config import (
-    DEFAULT_EQ_BANDS_HZ,
-    VOCAL_SWAP_SIDE_GAIN,
-    VOCAL_SWAP_UNTIL_SECONDS,
-)
-from .models import EffectSettings, TimeRange
-
-
-def apply_effect(
-    audio: np.ndarray,
-    sample_rate: int,
-    settings: EffectSettings,
-    time_range: TimeRange,
-    target_name: str,
-    layers: dict[str, np.ndarray] | None = None,
-) -> np.ndarray:
-    """Apply one effect only inside the selected time range."""
-
-    output = ensure_stereo(audio).copy()
-    start_index, end_index = clamp_time_range(
-        len(output), sample_rate, time_range.start, time_range.end
-    )
-
-    if end_index <= start_index:
-        return output
-
-    segment = output[start_index:end_index]
-    if settings.name == "none":
-        processed = segment
-    elif settings.name == "8d":
-        if target_name == "vocals":
-            processed = apply_vocal_swap_8d(
-                segment,
-                sample_rate,
-                speed=settings.speed,
-                segment_start_seconds=start_index / sample_rate,
-            )
-        elif target_name == "tabla_like":
-            segment = apply_bass_boost(
-                segment,
-                sample_rate,
-                settings.bass_gain_db,
-                settings.bass_cutoff,
-            )
-            processed = apply_8d(segment, sample_rate, settings.speed, settings.depth)
-        else:
-            processed = apply_8d(segment, sample_rate, settings.speed, settings.depth)
-    elif settings.name == "counter_8d":
-        if target_name not in {"vocals_tabla_pair", "vocals_drums_pair"} or not layers:
-            raise ValueError(
-                "`counter_8d` requires the `vocals_drums_pair` or `vocals_tabla_pair` target."
-            )
-        vocals_segment = ensure_stereo(layers["vocals"])[start_index:end_index]
-        partner_name = "drums" if "drums" in layers else "tabla_like"
-        partner_segment = ensure_stereo(layers[partner_name])[start_index:end_index]
-        processed = apply_counter_8d(
-            vocals_segment,
-            partner_segment,
-            sample_rate,
-            speed=settings.speed,
-            depth=settings.depth,
-            segment_start_seconds=start_index / sample_rate,
-        )
-    elif settings.name == "bass_boost":
-        processed = apply_bass_boost(
-            segment, sample_rate, settings.bass_gain_db, settings.bass_cutoff
-        )
-    else:
-        raise ValueError(f"Unsupported effect `{settings.name}`.")
-
-    output[start_index:end_index] = processed
-    return output.astype(np.float32, copy=False)
+from .audio_io import ensure_mono, ensure_stereo, safe_normalize
+from .config import DEFAULT_EQ_BANDS_HZ
 
 
 def apply_8d(
@@ -141,25 +70,6 @@ def apply_8d(
     return match_rms(safe_normalize(stereo), ensure_stereo(audio))
 
 
-def apply_clean_pan_motion(
-    audio: np.ndarray,
-    sample_rate: int,
-    speed: float,
-    depth: float,
-    phase_offset: float = 0.0,
-) -> np.ndarray:
-    """Apply clean equal-power panning without delay or chorus-like widening."""
-
-    mono = ensure_mono(audio)
-    t = np.arange(len(mono), dtype=np.float32) / sample_rate
-    pan = build_8d_pan_curve(t, speed, depth, phase_offset)
-
-    left_gain = np.sqrt((1.0 - pan) * 0.5)
-    right_gain = np.sqrt((1.0 + pan) * 0.5)
-    stereo = np.column_stack([mono * left_gain, mono * right_gain]).astype(np.float32)
-    return match_rms(safe_normalize(stereo), ensure_stereo(audio))
-
-
 def apply_fractional_delay(
     audio: np.ndarray,
     sample_rate: int,
@@ -203,70 +113,6 @@ def build_8d_pan_curve(
     shaped_wave = np.tanh(base_wave * dwell_strength) / np.tanh(dwell_strength)
     side_span = 0.2 + clipped_depth * 0.8
     return (shaped_wave * side_span).astype(np.float32)
-
-
-def apply_vocal_swap_8d(
-    audio: np.ndarray,
-    sample_rate: int,
-    speed: float,
-    segment_start_seconds: float,
-) -> np.ndarray:
-    """Swap vocals hard left/right until 48s, then center them on both sides."""
-
-    mono = ensure_mono(audio)
-    local_time = np.arange(len(mono), dtype=np.float32) / sample_rate
-    absolute_time = local_time + float(segment_start_seconds)
-    swap_wave = np.sign(np.sin(2.0 * np.pi * speed * absolute_time))
-    swap_wave[swap_wave == 0.0] = 1.0
-
-    left_dominant = swap_wave > 0
-    left = np.where(
-        absolute_time < VOCAL_SWAP_UNTIL_SECONDS,
-        np.where(left_dominant, mono, mono * VOCAL_SWAP_SIDE_GAIN),
-        mono * 0.707,
-    )
-    right = np.where(
-        absolute_time < VOCAL_SWAP_UNTIL_SECONDS,
-        np.where(left_dominant, mono * VOCAL_SWAP_SIDE_GAIN, mono),
-        mono * 0.707,
-    )
-    stereo = np.column_stack([left, right]).astype(np.float32)
-    return match_rms(safe_normalize(stereo), ensure_stereo(audio))
-
-
-def apply_counter_8d(
-    vocals: np.ndarray,
-    tabla: np.ndarray,
-    sample_rate: int,
-    speed: float,
-    depth: float,
-    segment_start_seconds: float,
-) -> np.ndarray:
-    """Move vocals and the partner stem in opposite directions until 48s, then center both.
-
-    This path intentionally avoids delay-based widening because that can make
-    vocals sound doubled or chorused.
-    """
-
-    vocals_moving = apply_clean_pan_motion(
-        vocals, sample_rate, speed, depth, phase_offset=0.0
-    )
-    tabla_moving = apply_clean_pan_motion(
-        tabla, sample_rate, speed, depth, phase_offset=np.pi
-    )
-
-    local_time = np.arange(len(vocals_moving), dtype=np.float32) / sample_rate
-    absolute_time = local_time + float(segment_start_seconds)
-    center_mask = absolute_time >= VOCAL_SWAP_UNTIL_SECONDS
-
-    vocals_center = ensure_stereo(ensure_mono(vocals)) * 0.707
-    tabla_center = ensure_stereo(ensure_mono(tabla)) * 0.707
-
-    moving_mix = vocals_moving + tabla_moving
-    center_mix = vocals_center + tabla_center
-    combined = np.where(center_mask[:, None], center_mix, moving_mix).astype(np.float32)
-    reference = ensure_stereo(vocals) + ensure_stereo(tabla)
-    return match_rms(safe_normalize(combined), reference)
 
 
 def apply_bass_boost(

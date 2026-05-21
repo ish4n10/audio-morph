@@ -35,6 +35,34 @@
   background: linear-gradient(180deg, rgba(129, 105, 255, 0.18), rgba(129, 105, 255, 0.7));
 }
 
+.timelineRegion {
+  position: absolute;
+  top: 0.65rem;
+  bottom: 0.65rem;
+  border: 2px solid;
+  border-radius: 16px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.timelineRegionLabel {
+  position: absolute;
+  left: 0.45rem;
+  top: 0.45rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(35, 35, 52, 0.78);
+}
+
+.timelineLegend {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+}
+
 .curvePanel {
   position: relative;
   width: 100%;

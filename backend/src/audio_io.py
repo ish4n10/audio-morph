@@ -1,4 +1,4 @@
-"""Audio loading, conversion, saving, and shape helpers."""
+"""Audio loading, saving, and shape helpers used by the API."""
 
 from __future__ import annotations
 
@@ -65,22 +65,3 @@ def safe_normalize(audio: np.ndarray, ceiling: float = 0.98) -> np.ndarray:
         audio = audio / peak * ceiling
     return audio.astype(np.float32, copy=False)
 
-
-def clamp_time_range(
-    length_samples: int,
-    sample_rate: int,
-    start: float | None,
-    end: float | None,
-) -> tuple[int, int]:
-    """Convert optional time values to a safe sample slice."""
-
-    start_seconds = 0.0 if start is None else max(0.0, start)
-    end_seconds = length_samples / sample_rate if end is None else max(0.0, end)
-
-    start_index = min(length_samples, int(start_seconds * sample_rate))
-    end_index = min(length_samples, int(end_seconds * sample_rate))
-
-    if end_index < start_index:
-        start_index, end_index = end_index, start_index
-
-    return start_index, end_index

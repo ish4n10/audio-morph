@@ -19,6 +19,36 @@ const BACKEND_URL =
 
 const EQ_BANDS = [60, 150, 400, 1000, 2500, 6000, 16000] as const;
 const DEFAULT_EQ_GAINS = [0, 0, 0, 0, 0, 0, 0];
+const STEM_COLORS: Record<string, string> = {
+  full_mix: "rgba(100, 68, 248, 0.18)",
+  vocals: "rgba(255, 112, 147, 0.22)",
+  drums: "rgba(88, 156, 255, 0.22)",
+  bass: "rgba(52, 199, 120, 0.22)",
+  synth: "rgba(255, 179, 71, 0.24)",
+  other: "rgba(147, 112, 219, 0.22)",
+};
+const STEM_BORDERS: Record<string, string> = {
+  full_mix: "#6444f8",
+  vocals: "#ff7093",
+  drums: "#589cff",
+  bass: "#34c778",
+  synth: "#ffb347",
+  other: "#9370db",
+};
+
+type TimelineFilter = {
+  id: string;
+  target_stem: string;
+  start: number;
+  end: number;
+  bass_gain_db: number;
+  bass_cutoff_hz: number;
+  eq_gains: number[];
+  reverb_mix: number;
+  reverb_decay_seconds: number;
+  effect_8d_speed: number;
+  effect_8d_depth: number;
+};
 
 function formatTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) {
@@ -80,6 +110,16 @@ export function AudioEditorShell() {
   const [originalUrl, setOriginalUrl] = useState<string | null>(null);
   const [processedUrl, setProcessedUrl] = useState<string | null>(null);
   const [activeVersion, setActiveVersion] = useState<"original" | "processed">("original");
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [stemOptions, setStemOptions] = useState<Array<{ value: string; label: string }>>([
+    { value: "full_mix", label: "Full Mix" },
+  ]);
+  const [selectedStem, setSelectedStem] = useState("full_mix");
+  const [timelineStart, setTimelineStart] = useState(0);
+  const [timelineEnd, setTimelineEnd] = useState(12);
+  const [timelineFilters, setTimelineFilters] = useState<TimelineFilter[]>([]);
+  const [selectedTimelineId, setSelectedTimelineId] = useState<string | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [bassGain, setBassGain] = useState(0);
   const [bassCutoff, setBassCutoff] = useState(120);
   const [reverbMix, setReverbMix] = useState(0);
@@ -99,6 +139,8 @@ export function AudioEditorShell() {
     [eightDDepth, eightDSpeed],
   );
   const activeUrl = activeVersion === "processed" && processedUrl ? processedUrl : originalUrl;
+  const selectedTimelineFilter =
+    timelineFilters.find((region) => region.id === selectedTimelineId) ?? null;
 
   useEffect(() => {
     return () => {
@@ -124,6 +166,11 @@ export function AudioEditorShell() {
     setEightDSpeed(0.55);
     setEightDDepth(0);
     setEqGains(DEFAULT_EQ_GAINS);
+    setSelectedStem("full_mix");
+    setTimelineStart(0);
+    setTimelineEnd(Math.min(duration || 12, 12));
+    setTimelineFilters([]);
+    setSelectedTimelineId(null);
     setProcessedUrl((current) => {
       if (current) {
         URL.revokeObjectURL(current);
@@ -135,7 +182,7 @@ export function AudioEditorShell() {
     setStatusText("Bass and EQ settings reset. You are listening to the original upload.");
   }
 
-  function onSongSelected(event: ChangeEvent<HTMLInputElement>) {
+  async function onSongSelected(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) {
       return;
@@ -159,11 +206,52 @@ export function AudioEditorShell() {
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
+    setSessionId(null);
+    setStemOptions([{ value: "full_mix", label: "Full Mix" }]);
+    setSelectedStem("full_mix");
+    setTimelineStart(0);
+    setTimelineEnd(12);
+    setTimelineFilters([]);
+    setSelectedTimelineId(null);
+    setIsAnalyzing(true);
     setActiveVersion("original");
     setProcessingError(null);
     setStatusText(
-      "Song loaded. Adjust bass, EQ, reverb, or 8D, then ask the backend to render a processed preview.",
+      "Song loaded. Backend is analyzing stems for vocals, drums, bass, and synth approximation...",
     );
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch(`${BACKEND_URL}/api/v1/audio/analyze-upload`, {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as
+          | { error?: string; detail?: string }
+          | null;
+        throw new Error(payload?.error ?? payload?.detail ?? "Stem analysis failed.");
+      }
+
+      const payload = (await response.json()) as {
+        session_id: string;
+        stem_options?: Array<{ value: string; label: string }>;
+      };
+      setSessionId(payload.session_id);
+      setStemOptions(payload.stem_options?.length ? payload.stem_options : stemOptions);
+      setStatusText(
+        "Stem analysis finished. Select a stem and render backend effects only on that target.",
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unexpected backend analysis error.";
+      setProcessingError(message);
+      setStatusText("Stem analysis failed.");
+    } finally {
+      setIsAnalyzing(false);
+    }
   }
 
   async function togglePlayback() {
@@ -205,20 +293,73 @@ export function AudioEditorShell() {
     );
   }
 
+  function addTimelineFilter() {
+    if (selectedStem === "full_mix") {
+      setProcessingError("Choose a specific stem like vocals, drums, bass, or synth for a timeline region.");
+      return;
+    }
+
+    const safeEnd = Math.max(timelineStart + 0.1, timelineEnd);
+    const filter: TimelineFilter = {
+      id: crypto.randomUUID(),
+      target_stem: selectedStem,
+      start: timelineStart,
+      end: safeEnd,
+      bass_gain_db: bassGain,
+      bass_cutoff_hz: bassCutoff,
+      eq_gains: [...eqGains],
+      reverb_mix: reverbMix / 100,
+      reverb_decay_seconds: reverbDecay,
+      effect_8d_speed: eightDSpeed,
+      effect_8d_depth: eightDDepth / 100,
+    };
+
+    setTimelineFilters((current) => [...current, filter].sort((a, b) => a.start - b.start));
+    setSelectedTimelineId(filter.id);
+    setStatusText(
+      `Added a ${selectedStem.replace("_", " ")} filter region from ${formatTime(
+        timelineStart,
+      )} to ${formatTime(safeEnd)}.`,
+    );
+  }
+
+  function removeTimelineFilter(regionId: string) {
+    setTimelineFilters((current) => current.filter((region) => region.id !== regionId));
+    if (selectedTimelineId === regionId) {
+      setSelectedTimelineId(null);
+    }
+  }
+
+  function loadTimelineFilter(region: TimelineFilter) {
+    setSelectedTimelineId(region.id);
+    setSelectedStem(region.target_stem);
+    setTimelineStart(region.start);
+    setTimelineEnd(region.end);
+    setBassGain(region.bass_gain_db);
+    setBassCutoff(region.bass_cutoff_hz);
+    setEqGains([...region.eq_gains]);
+    setReverbMix(Math.round(region.reverb_mix * 100));
+    setReverbDecay(region.reverb_decay_seconds);
+    setEightDSpeed(region.effect_8d_speed);
+    setEightDDepth(Math.round(region.effect_8d_depth * 100));
+  }
+
   async function renderProcessedAudio() {
-    const file = uploadedFileRef.current;
-    if (!file) {
-      setProcessingError("Upload a song first.");
+    if (!sessionId) {
+      setProcessingError("Upload a song and wait for stem analysis first.");
       return;
     }
 
     setIsProcessing(true);
     setProcessingError(null);
-    setStatusText("Backend is rendering the bass, EQ, reverb, and 8D preview...");
+    setStatusText(
+      `Backend is rendering the ${selectedStem.replace("_", " ")} target with bass, EQ, reverb, and 8D...`,
+    );
 
     try {
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("session_id", sessionId);
+      formData.append("target_stem", selectedStem);
       formData.append("bass_gain_db", String(bassGain));
       formData.append("bass_cutoff_hz", String(bassCutoff));
       formData.append("eq_gains", eqGains.join(","));
@@ -226,6 +367,9 @@ export function AudioEditorShell() {
       formData.append("reverb_decay_seconds", String(reverbDecay));
       formData.append("effect_8d_speed", String(eightDSpeed));
       formData.append("effect_8d_depth", String(eightDDepth / 100));
+      if (timelineFilters.length > 0) {
+        formData.append("timeline_filters", JSON.stringify(timelineFilters));
+      }
 
       const response = await fetch(`${BACKEND_URL}/api/v1/audio/render-eq`, {
         method: "POST",
@@ -256,7 +400,7 @@ export function AudioEditorShell() {
           reverbMix > 0 ? "reverb, " : ""
         }${
           eightDDepth > 0 ? "8D motion" : "no 8D motion"
-        }.`,
+        }${timelineFilters.length > 0 ? " across your timeline regions." : ` on ${selectedStem.replace("_", " ")}.`}`,
       );
     } catch (error) {
       const message =
@@ -388,6 +532,38 @@ export function AudioEditorShell() {
                       />
                     ))}
                   </div>
+                  {duration > 0
+                    ? timelineFilters.map((region) => {
+                        const left = (region.start / duration) * 100;
+                        const width = Math.max(
+                          2,
+                          ((region.end - region.start) / duration) * 100,
+                        );
+                        const isSelected = region.id === selectedTimelineId;
+                        return (
+                          <button
+                            key={region.id}
+                            type="button"
+                            className={styles.timelineRegion}
+                            style={{
+                              left: `${left}%`,
+                              width: `${width}%`,
+                              background: STEM_COLORS[region.target_stem] ?? STEM_COLORS.full_mix,
+                              borderColor:
+                                STEM_BORDERS[region.target_stem] ?? STEM_BORDERS.full_mix,
+                              boxShadow: isSelected
+                                ? "0 0 0 2px rgba(100, 68, 248, 0.22)"
+                                : "none",
+                            }}
+                            onClick={() => setSelectedTimelineId(region.id)}
+                          >
+                            <span className={styles.timelineRegionLabel}>
+                              {region.target_stem.replace("_", " ")}
+                            </span>
+                          </button>
+                        );
+                      })
+                    : null}
                 </div>
                 <div className="mt-5">
                   <input
@@ -400,15 +576,145 @@ export function AudioEditorShell() {
                     disabled={!activeUrl || duration <= 0}
                   />
                 </div>
+                <div className="mt-5 grid gap-4 md:grid-cols-[1fr_1fr_auto]">
+                  <label className="space-y-2">
+                    <span className="text-sm uppercase tracking-[0.18em] text-slate-400">
+                      Region Start
+                    </span>
+                    <input
+                      className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
+                      type="number"
+                      min={0}
+                      max={Math.max(duration, 0)}
+                      step={0.1}
+                      value={timelineStart}
+                      onChange={(event) => setTimelineStart(Number(event.target.value))}
+                    />
+                  </label>
+                  <label className="space-y-2">
+                    <span className="text-sm uppercase tracking-[0.18em] text-slate-400">
+                      Region End
+                    </span>
+                    <input
+                      className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
+                      type="number"
+                      min={0}
+                      max={Math.max(duration, 0)}
+                      step={0.1}
+                      value={timelineEnd}
+                      onChange={(event) => setTimelineEnd(Number(event.target.value))}
+                    />
+                  </label>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      onClick={addTimelineFilter}
+                      disabled={!sessionId || isAnalyzing}
+                      className="inline-flex w-full items-center justify-center rounded-2xl border border-lilac-200 px-4 py-3 text-sm font-medium text-lilac-700 transition hover:bg-lilac-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Add Region
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="mt-5 rounded-2xl bg-lilac-50 px-4 py-4 text-sm leading-6 text-lilac-800">
                 {statusText}
               </div>
+              {isAnalyzing ? (
+                <p className="mt-3 rounded-2xl bg-slate-100 px-4 py-3 text-sm text-slate-600">
+                  Analyzing stems. First upload may take a while because the model and stems are
+                  being prepared.
+                </p>
+              ) : null}
               {processingError ? (
                 <p className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-600">
                   {processingError}
                 </p>
+              ) : null}
+              {timelineFilters.length > 0 ? (
+                <section className="mt-4 rounded-[24px] border border-slate-200/70 bg-white/80 p-5 shadow-soft">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm uppercase tracking-[0.2em] text-slate-400">
+                        Timeline Filters
+                      </p>
+                      <h3 className="mt-1 text-2xl font-semibold text-ink">
+                        {timelineFilters.length} region{timelineFilters.length > 1 ? "s" : ""}
+                      </h3>
+                    </div>
+                    {selectedTimelineFilter ? (
+                      <button
+                        type="button"
+                        onClick={() => removeTimelineFilter(selectedTimelineFilter.id)}
+                        className="rounded-2xl border border-red-200 px-4 py-3 text-sm font-medium text-red-600 transition hover:bg-red-50"
+                      >
+                        Remove Selected
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <div className="mt-4 space-y-3">
+                    {timelineFilters.map((region) => {
+                      const isSelected = region.id === selectedTimelineId;
+                      return (
+                        <button
+                          key={region.id}
+                          type="button"
+                          onClick={() => loadTimelineFilter(region)}
+                          className={clsx(
+                            "flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition",
+                            isSelected
+                              ? "border-lilac-300 bg-lilac-50"
+                              : "border-slate-200 bg-white hover:bg-slate-50",
+                          )}
+                        >
+                          <div className="flex items-center gap-3">
+                            <span
+                              className={styles.timelineLegend}
+                              style={{
+                                background:
+                                  STEM_BORDERS[region.target_stem] ?? STEM_BORDERS.full_mix,
+                              }}
+                            />
+                            <div>
+                              <div className="text-sm font-semibold text-ink">
+                                {region.target_stem.replace("_", " ")}
+                              </div>
+                              <div className="text-sm text-slate-500">
+                                {formatTime(region.start)} to {formatTime(region.end)}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right text-sm text-slate-500">
+                            <div>{region.bass_gain_db > 0 ? `+${region.bass_gain_db}` : region.bass_gain_db} dB bass</div>
+                            <div>{Math.round(region.effect_8d_depth * 100)}% 8D</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {selectedTimelineFilter ? (
+                    <div className="mt-4 rounded-2xl bg-slate-50 px-4 py-4 text-sm leading-7 text-slate-600">
+                      <div>
+                        Selected: <strong>{selectedTimelineFilter.target_stem.replace("_", " ")}</strong>
+                      </div>
+                      <div>
+                        Bass: {selectedTimelineFilter.bass_gain_db > 0 ? "+" : ""}
+                        {selectedTimelineFilter.bass_gain_db} dB at {selectedTimelineFilter.bass_cutoff_hz} Hz
+                      </div>
+                      <div>
+                        Reverb: {Math.round(selectedTimelineFilter.reverb_mix * 100)}% for{" "}
+                        {selectedTimelineFilter.reverb_decay_seconds.toFixed(1)}s
+                      </div>
+                      <div>
+                        8D: {selectedTimelineFilter.effect_8d_speed.toFixed(2)}x speed,{" "}
+                        {Math.round(selectedTimelineFilter.effect_8d_depth * 100)}% depth
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
               ) : null}
             </section>
           </section>
@@ -431,6 +737,25 @@ export function AudioEditorShell() {
               </div>
 
               <div className="mt-8 space-y-6">
+                <div>
+                  <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
+                    <span>Apply To</span>
+                    <span>{selectedStem.replace("_", " ")}</span>
+                  </div>
+                  <select
+                    className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
+                    value={selectedStem}
+                    onChange={(event) => setSelectedStem(event.target.value)}
+                    disabled={isAnalyzing || !sessionId}
+                  >
+                    {stemOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div>
                   <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
                     <span>Gain</span>
@@ -613,7 +938,7 @@ export function AudioEditorShell() {
               <button
                 type="button"
                 onClick={renderProcessedAudio}
-                disabled={!originalUrl || isProcessing}
+                disabled={!originalUrl || !sessionId || isProcessing || isAnalyzing}
                 className="mt-8 inline-flex w-full items-center justify-center rounded-2xl bg-lilac-600 px-5 py-4 text-base font-medium text-white transition hover:bg-lilac-700 disabled:cursor-not-allowed disabled:bg-slate-300"
               >
                 {isProcessing ? "Rendering In Backend..." : "Render Bass, EQ, Reverb, And 8D In Backend"}
@@ -630,6 +955,8 @@ export function AudioEditorShell() {
             const nextDuration = event.currentTarget.duration || 0;
             setDuration(nextDuration);
             setCurrentTime(0);
+            setTimelineStart(0);
+            setTimelineEnd(Math.min(nextDuration || 12, 12));
           }}
           onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
           onEnded={() => setIsPlaying(false)}

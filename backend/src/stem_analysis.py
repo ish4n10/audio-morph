@@ -1,0 +1,194 @@
+"""Stem analysis and session helpers for the current API."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+
+from .audio_io import load_audio, save_audio
+
+SESSIONS_ROOT = Path(".api-temp") / "sessions"
+STEM_OPTIONS = [
+    {"value": "full_mix", "label": "Full Mix"},
+    {"value": "vocals", "label": "Vocals"},
+    {"value": "drums", "label": "Drums"},
+    {"value": "bass", "label": "Bass"},
+    {"value": "synth", "label": "Synth (approx)"},
+    {"value": "other", "label": "Other"},
+]
+
+
+def create_analysis_session(file_name: str) -> tuple[str, Path, Path]:
+    """Create a new analysis session directory structure."""
+
+    session_id = uuid4().hex
+    session_dir = SESSIONS_ROOT / session_id
+    stems_dir = session_dir / "stems"
+    session_dir.mkdir(parents=True, exist_ok=True)
+    stems_dir.mkdir(parents=True, exist_ok=True)
+    return session_id, session_dir, session_dir / safe_name(file_name)
+
+
+def safe_name(name: str) -> str:
+    """Create a filesystem-safe filename."""
+
+    return "".join(char if char.isalnum() or char in "._-" else "_" for char in name)
+
+
+def analyze_uploaded_audio(
+    source_path: Path,
+    session_dir: Path,
+    stems_dir: Path,
+    model_name: str = "htdemucs",
+    device: str = "cpu",
+) -> dict[str, object]:
+    """Run Demucs separation and persist stems for later target-specific renders."""
+
+    stems = separate_stems_with_demucs(source_path, model_name=model_name, device=device)
+    sample_rate = int(stems["sample_rate"])
+    stem_map = stems["stems"]
+
+    for stem_name, stem_audio in stem_map.items():
+        save_audio(stems_dir / f"{stem_name}.wav", stem_audio, sample_rate)
+
+    metadata = {
+        "session_id": session_dir.name,
+        "source_path": str(source_path),
+        "sample_rate": sample_rate,
+        "available_stems": sorted(stem_map.keys()),
+        "stem_options": STEM_OPTIONS,
+        "notes": {
+            "synth": "Synth is approximated from Demucs `other` because the model has no dedicated synth stem."
+        },
+    }
+    (session_dir / "analysis.json").write_text(
+        json.dumps(metadata, indent=2),
+        encoding="utf-8",
+    )
+    return metadata
+
+
+def load_analysis_metadata(session_id: str) -> dict[str, object]:
+    """Load a previously written session metadata file."""
+
+    metadata_path = SESSIONS_ROOT / session_id / "analysis.json"
+    if not metadata_path.exists():
+        raise FileNotFoundError(f"Analysis session not found: {session_id}")
+    return json.loads(metadata_path.read_text(encoding="utf-8"))
+
+
+def load_session_stems(session_id: str) -> tuple[dict[str, np.ndarray], int]:
+    """Load separated stem files for a session."""
+
+    metadata = load_analysis_metadata(session_id)
+    stems_dir = SESSIONS_ROOT / session_id / "stems"
+    sample_rate = int(metadata["sample_rate"])
+    stems: dict[str, np.ndarray] = {}
+
+    for stem_name in metadata["available_stems"]:
+        stem_path = stems_dir / f"{stem_name}.wav"
+        if stem_path.exists():
+            stem_audio, _ = load_audio(stem_path, sample_rate=None, mono=False)
+            stems[str(stem_name)] = stem_audio
+
+    return stems, sample_rate
+
+
+def resolve_target_stem_name(target_stem: str) -> str | None:
+    """Map a UI target to the actual stored stem name."""
+
+    if target_stem == "full_mix":
+        return None
+    if target_stem == "synth":
+        return "other"
+    return target_stem
+
+
+def mix_stems(stems: dict[str, np.ndarray]) -> np.ndarray:
+    """Sum stems into one stereo mix, trimming to the shortest common length."""
+
+    if not stems:
+        raise ValueError("No stems were provided for mixing.")
+
+    min_length = min(stem.shape[0] for stem in stems.values())
+    mix = np.zeros_like(next(iter(stems.values()))[:min_length], dtype=np.float32)
+    for stem_audio in stems.values():
+        mix += stem_audio[:min_length].astype(np.float32)
+    return mix
+
+
+def separate_stems_with_demucs(
+    source_path: Path,
+    model_name: str = "htdemucs",
+    device: str = "cpu",
+) -> dict[str, object]:
+    """Separate stems using Demucs, decoding audio locally first.
+
+    The import is lazy so the API can still start even if Demucs is not yet
+    installed in the environment.
+    """
+
+    import torch
+    from demucs.apply import BagOfModels, apply_model
+    from demucs.audio import convert_audio
+    from demucs.pretrained import get_model
+
+    from .audio_io import load_audio
+
+    working_sample_rate = 44_100
+    audio, sample_rate = load_audio(
+        source_path,
+        sample_rate=None,
+        mono=False,
+    )
+
+    if audio.ndim != 2 or audio.shape[1] != 2:
+        raise ValueError("Demucs stem analysis requires stereo audio input.")
+
+    audio_tensor = torch.tensor(audio.T, dtype=torch.float32)
+    audio_tensor = convert_audio(
+        wav=audio_tensor,
+        from_samplerate=sample_rate,
+        to_samplerate=working_sample_rate,
+        channels=2,
+    )
+
+    model = get_model(model_name)
+    model.cpu()
+    model.eval()
+
+    if model.samplerate != working_sample_rate or model.audio_channels != 2:
+        audio_tensor = convert_audio(
+            wav=audio_tensor,
+            from_samplerate=working_sample_rate,
+            to_samplerate=model.samplerate,
+            channels=model.audio_channels,
+        )
+
+    reference = audio_tensor.mean(0)
+    normalized = audio_tensor - reference.mean()
+    normalized = normalized / reference.std()
+
+    if isinstance(model, BagOfModels):
+        pass
+
+    sources = apply_model(
+        model,
+        normalized[None],
+        device=device,
+        shifts=1,
+        split=True,
+        overlap=0.25,
+        progress=False,
+    )[0]
+
+    sources = sources * reference.std()
+    sources = sources + reference.mean()
+    stem_map = {
+        stem_name: stem_tensor.detach().cpu().numpy().T.astype(np.float32)
+        for stem_name, stem_tensor in zip(model.sources, sources)
+    }
+    return {"sample_rate": model.samplerate, "stems": stem_map}
