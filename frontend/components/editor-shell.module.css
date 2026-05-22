@@ -128,17 +128,67 @@
   flex-direction: column;
   align-items: center;
   gap: 0.9rem;
+  min-width: 0;
 }
 
-.eqTrack {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 210px;
+.eqFader {
+  position: relative;
+  width: 48px;
+  height: 220px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: ns-resize;
 }
 
-.eqSlider {
-  width: 210px;
-  transform: rotate(-90deg);
+.eqFader:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.eqLane {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: rgba(100, 68, 248, 0.16);
+}
+
+.eqFill {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  width: 6px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #7f5cff 0%, #6444f8 100%);
+}
+
+.eqThumb {
+  position: absolute;
+  left: 50%;
+  width: 20px;
+  height: 20px;
+  transform: translateX(-50%);
+  border: 3px solid #ffffff;
+  border-radius: 999px;
+  background: #6444f8;
+  box-shadow: 0 8px 18px rgba(100, 68, 248, 0.32);
+  pointer-events: none;
+}
+
+.eqValue {
+  min-width: 4ch;
+  min-height: 1.5rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.eqBandLabel {
+  min-height: 1.25rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }

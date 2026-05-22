@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AudioFX Editor",
-  description: "Prototype UI for a live audio DSP editor.",
+  title: "Audio Morph",
+  description: "Live music shaping with layer-based controls for vocals, drums, bass, and more.",
 };
 
 export default function RootLayout({

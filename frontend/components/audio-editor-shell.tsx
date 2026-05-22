@@ -137,7 +137,7 @@ function toChainSettings(settings: StemUiSettings): ChainSettings {
 }
 
 function createBrowserCacheKey(file: File) {
-  return `audiofx-live-settings:${file.name}:${file.size}:${file.lastModified}`;
+  return `audio-morph-live-settings:${file.name}:${file.size}:${file.lastModified}`;
 }
 
 function loadCachedStemSettings(cacheKey: string | null) {
@@ -224,6 +224,25 @@ function createEightDCurve(speed: number, depth: number) {
 
   const markerPoint = points[Math.round(samples * 0.68)];
   return { path, markerPoint };
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function gainToPercent(gain: number) {
+  return ((clamp(gain, -12, 12) + 12) / 24) * 100;
+}
+
+function pointerEventToEqGain(
+  event: React.PointerEvent<HTMLButtonElement>,
+  element: HTMLButtonElement,
+) {
+  const rect = element.getBoundingClientRect();
+  const relativeY = clamp(event.clientY - rect.top, 0, rect.height);
+  const progressFromBottom = 1 - relativeY / rect.height;
+  const gain = progressFromBottom * 24 - 12;
+  return Math.round(gain);
 }
 
 function applyUiSettings(
@@ -553,7 +572,7 @@ export function AudioEditorShell() {
   const liveEngineRef = useRef<LiveStemEngine | null>(null);
   const isLoadingProfileRef = useRef(false);
 
-  const [fileName, setFileName] = useState("Upload a song");
+  const [fileName, setFileName] = useState("Upload a track");
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -577,6 +596,7 @@ export function AudioEditorShell() {
   const [selectedTimelineId, setSelectedTimelineId] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [liveReady, setLiveReady] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [bassGain, setBassGain] = useState(createDefaultStemUiSettings().bassGain);
   const [bassCutoff, setBassCutoff] = useState(createDefaultStemUiSettings().bassCutoff);
   const [reverbMix, setReverbMix] = useState(createDefaultStemUiSettings().reverbMix);
@@ -585,9 +605,10 @@ export function AudioEditorShell() {
   const [eightDDepth, setEightDDepth] = useState(createDefaultStemUiSettings().eightDDepth);
   const [eqGains, setEqGains] = useState<number[]>(createDefaultStemUiSettings().eqGains);
   const [statusText, setStatusText] = useState(
-    "Backend analyzes stems once. After that, bass, EQ, reverb, and 8D move to the browser for live playback.",
+    "Upload a track, wait a moment while its layers are prepared, then shape vocals, drums, bass, or the full mix live while the song keeps playing.",
   );
   const [processingError, setProcessingError] = useState<string | null>(null);
+  const eqDragIndexRef = useRef<number | null>(null);
 
   const waveformBars = useMemo(() => createWaveformBars(), []);
   const eightDCurve = useMemo(
@@ -688,12 +709,12 @@ export function AudioEditorShell() {
       return;
     }
 
-    setStatusText(
-      `Live profiles are cached in this browser for ${fileName}. ${selectedStem.replace(
-        "_",
-        " ",
-      )} now has its own settings and the other stems keep theirs.`,
-    );
+      setStatusText(
+        `Live profiles are cached in this browser for ${fileName}. ${selectedStem.replace(
+          "_",
+          " ",
+        )} now has its own settings and the other layers keep theirs.`,
+      );
   }, [selectedStem, sessionId, fileName]);
 
   useEffect(() => {
@@ -756,8 +777,8 @@ export function AudioEditorShell() {
     setProcessingError(null);
     setStatusText(
       liveReady
-        ? `${selectedStem.replace("_", " ")} was reset. The other stem settings stay cached and active.`
-        : "Controls reset. Upload a song and wait for stem analysis to enable live processing.",
+        ? `${selectedStem.replace("_", " ")} was reset. The rest of your layer settings are still active.`
+        : "Controls reset. Upload a track and wait for the layers to be prepared.",
     );
   }
 
@@ -797,7 +818,7 @@ export function AudioEditorShell() {
     setIsAnalyzing(true);
     setProcessingError(null);
     setStatusText(
-      "Song loaded. Backend is separating stems once. When it finishes, bass/EQ/reverb/8D will run live in the browser.",
+      "Track loaded. Preparing editable layers for vocals, drums, bass, and the rest of the mix.",
     );
 
     try {
@@ -812,7 +833,7 @@ export function AudioEditorShell() {
         const payload = (await response.json().catch(() => null)) as
           | { error?: string; detail?: string }
           | null;
-        throw new Error(payload?.error ?? payload?.detail ?? "Stem analysis failed.");
+        throw new Error(payload?.error ?? payload?.detail ?? "Track preparation failed.");
       }
 
       const payload = (await response.json()) as AnalyzeUploadResponse;
@@ -843,13 +864,13 @@ export function AudioEditorShell() {
       setLiveReady(true);
       setPlaybackMode("live_stems");
       setStatusText(
-        "Stem analysis finished. You are now in live stem mode. Each stem keeps its own cached settings while the song keeps playing.",
+        "Layers are ready. Each one keeps its own sound settings, so you can tune vocals, switch to drums, and come back without losing anything.",
       );
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Unexpected backend analysis error.";
       setProcessingError(message);
-      setStatusText("Stem analysis failed.");
+      setStatusText("Could not prepare the track layers.");
     } finally {
       setIsAnalyzing(false);
     }
@@ -908,10 +929,37 @@ export function AudioEditorShell() {
     );
   }
 
+  function startEqDrag(index: number, event: React.PointerEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    const element = event.currentTarget;
+    eqDragIndexRef.current = index;
+    element.setPointerCapture(event.pointerId);
+    updateEqBand(index, pointerEventToEqGain(event, element));
+  }
+
+  function moveEqDrag(index: number, event: React.PointerEvent<HTMLButtonElement>) {
+    if (eqDragIndexRef.current !== index) {
+      return;
+    }
+
+    updateEqBand(index, pointerEventToEqGain(event, event.currentTarget));
+  }
+
+  function endEqDrag(index: number, event: React.PointerEvent<HTMLButtonElement>) {
+    if (eqDragIndexRef.current !== index) {
+      return;
+    }
+
+    eqDragIndexRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
   function addTimelineFilter() {
     if (selectedStem === "full_mix") {
       setProcessingError(
-        "Choose a specific stem like vocals, drums, bass, or synth to save a region preset.",
+        "Choose a specific layer like vocals, drums, bass, or synth to save a region preset.",
       );
       return;
     }
@@ -995,6 +1043,57 @@ export function AudioEditorShell() {
     setPlaybackMode(nextMode);
   }
 
+  async function exportMp3() {
+    if (!sessionId) {
+      setProcessingError("Upload a track and wait for the layers to finish loading first.");
+      return;
+    }
+
+    setIsExporting(true);
+    setProcessingError(null);
+    setStatusText("Preparing your MP3 export...");
+
+    try {
+      const formData = new FormData();
+      formData.append("session_id", sessionId);
+      formData.append("stem_settings", JSON.stringify(stemSettingsByTarget));
+
+      const response = await fetch(`${BACKEND_URL}/api/v1/audio/export-mp3`, {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as
+          | { error?: string; detail?: string }
+          | null;
+        throw new Error(payload?.detail ?? payload?.error ?? "MP3 export failed.");
+      }
+
+      const blob = await response.blob();
+      const exportFormat = response.headers.get("X-Export-Format") ?? "mp3";
+      const downloadUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = downloadUrl;
+      anchor.download = `${fileName.replace(/\.[^/.]+$/, "") || "audio-morph-export"}.${exportFormat}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(downloadUrl);
+      setStatusText(
+        exportFormat === "mp3"
+          ? "Your MP3 export is ready."
+          : "ffmpeg was not available, so the track was exported as WAV.",
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unexpected MP3 export error.";
+      setProcessingError(message);
+      setStatusText("Could not export MP3.");
+    } finally {
+      setIsExporting(false);
+    }
+  }
+
   return (
     <main className="min-h-screen p-6 lg:p-8">
       <div
@@ -1009,14 +1108,15 @@ export function AudioEditorShell() {
               <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <p className="text-sm font-medium uppercase tracking-[0.24em] text-lilac-500">
-                    AudioFX
+                    Audio Morph
                   </p>
                   <h1 className="mt-2 text-4xl font-semibold tracking-tight text-ink">
-                    Frontend Live Mixer, Backend Stem Analysis
+                    Shape A Song While It Plays
                   </h1>
                   <p className="mt-3 max-w-2xl text-base leading-7 text-slate-500">
-                    The backend only separates stems once. After that, the browser keeps the song
-                    running while you change bass, EQ, reverb, and 8D on the selected stem.
+                    Upload a track, wait for its layers to load, then switch between vocals,
+                    drums, bass, synth, or the full mix and adjust each one live without stopping
+                    playback.
                   </p>
                 </div>
 
@@ -1026,7 +1126,16 @@ export function AudioEditorShell() {
                   className="inline-flex items-center gap-3 rounded-2xl bg-lilac-600 px-5 py-4 text-base font-medium text-white transition hover:bg-lilac-700"
                 >
                   <Upload className="h-5 w-5" />
-                  Upload MP3 Or MP4
+                  Upload Track
+                </button>
+                <button
+                  type="button"
+                  onClick={exportMp3}
+                  disabled={!sessionId || isAnalyzing || isExporting}
+                  className="inline-flex items-center gap-3 rounded-2xl border border-lilac-200 bg-white px-5 py-4 text-base font-medium text-lilac-700 transition hover:bg-lilac-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <AudioLines className="h-5 w-5" />
+                  {isExporting ? "Exporting..." : "Export MP3"}
                 </button>
               </div>
               <input
@@ -1041,7 +1150,7 @@ export function AudioEditorShell() {
             <section className="rounded-[26px] border border-slate-200/70 bg-white/80 p-6 shadow-soft">
               <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
                 <div>
-                  <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Current Song</p>
+                  <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Current Track</p>
                   <h2 className="mt-2 text-3xl font-semibold text-ink">{fileName}</h2>
                   <p className="mt-1 text-base text-slate-500">
                     {formatTime(currentTime)} / {formatTime(duration)}
@@ -1087,7 +1196,7 @@ export function AudioEditorShell() {
                       : "border-slate-200 text-slate-600 hover:bg-slate-50",
                   )}
                 >
-                  Play Original Upload
+                  Original
                 </button>
                 <button
                   type="button"
@@ -1100,7 +1209,7 @@ export function AudioEditorShell() {
                       : "border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50",
                   )}
                 >
-                  Play Live Stem Mix
+                  Live Mix
                 </button>
               </div>
 
@@ -1203,8 +1312,8 @@ export function AudioEditorShell() {
               </div>
               {isAnalyzing ? (
                 <p className="mt-3 rounded-2xl bg-slate-100 px-4 py-3 text-sm text-slate-600">
-                  Analyzing stems. First upload may take a while because the model and stems are
-                  being prepared.
+                  Preparing layers. The first upload can take a little longer while everything is
+                  being set up.
                 </p>
               ) : null}
               {processingError ? (
@@ -1217,7 +1326,7 @@ export function AudioEditorShell() {
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-sm uppercase tracking-[0.2em] text-slate-400">
-                        Timeline Filters
+                        Timeline Presets
                       </p>
                       <h3 className="mt-1 text-2xl font-semibold text-ink">
                         {timelineFilters.length} region{timelineFilters.length > 1 ? "s" : ""}
@@ -1324,7 +1433,7 @@ export function AudioEditorShell() {
               <div className="mt-8 space-y-6">
                 <div>
                   <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
-                    <span>Apply To</span>
+                    <span>Edit Layer</span>
                     <span>{selectedStem.replace("_", " ")}</span>
                   </div>
                   <select
@@ -1434,8 +1543,7 @@ export function AudioEditorShell() {
                     disabled={liveControlsDisabled}
                   />
                   <p className="mt-3 text-sm leading-6 text-slate-500">
-                    This is now live panning on the selected stem. The song keeps moving while the
-                    left-right motion updates.
+                    Add left-right motion to the selected layer while the track continues to play.
                   </p>
                 </div>
               </div>
@@ -1484,8 +1592,7 @@ export function AudioEditorShell() {
                     disabled={liveControlsDisabled}
                   />
                   <p className="mt-3 text-sm leading-6 text-slate-500">
-                    This reverb is also live in the browser, so you can keep the transport running
-                    and hear the space change immediately.
+                    Add space and tail to the selected layer without interrupting playback.
                   </p>
                 </div>
               </div>
@@ -1505,22 +1612,35 @@ export function AudioEditorShell() {
               <div className="mt-8 grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4 xl:grid-cols-7">
                 {EQ_BANDS.map((band, index) => (
                   <div key={band} className={styles.eqColumn}>
-                    <span className="text-base font-medium text-slate-600">
+                    <span className={clsx(styles.eqValue, "text-base font-medium text-slate-600")}>
                       {eqGains[index] > 0 ? `+${eqGains[index]}` : eqGains[index]} dB
                     </span>
-                    <div className={styles.eqTrack}>
-                      <input
-                        className={styles.eqSlider}
-                        type="range"
-                        min={-12}
-                        max={12}
-                        step={1}
-                        value={eqGains[index]}
-                        onChange={(event) => updateEqBand(index, Number(event.target.value))}
-                        disabled={liveControlsDisabled}
+                    <button
+                      type="button"
+                      className={styles.eqFader}
+                      onPointerDown={(event) => startEqDrag(index, event)}
+                      onPointerMove={(event) => moveEqDrag(index, event)}
+                      onPointerUp={(event) => endEqDrag(index, event)}
+                      onPointerCancel={(event) => endEqDrag(index, event)}
+                      disabled={liveControlsDisabled}
+                      aria-label={`Adjust ${band} hertz EQ band`}
+                    >
+                      <span className={styles.eqLane} />
+                      <span
+                        className={styles.eqFill}
+                        style={{ height: `${gainToPercent(eqGains[index])}%` }}
                       />
-                    </div>
-                    <span className="text-sm uppercase tracking-[0.14em] text-slate-400">
+                      <span
+                        className={styles.eqThumb}
+                        style={{ bottom: `calc(${gainToPercent(eqGains[index])}% - 10px)` }}
+                      />
+                    </button>
+                    <span
+                      className={clsx(
+                        styles.eqBandLabel,
+                        "text-sm uppercase tracking-[0.14em] text-slate-400",
+                      )}
+                    >
                       {band >= 1000 ? `${band / 1000}kHz` : `${band}Hz`}
                     </span>
                   </div>
@@ -1529,8 +1649,8 @@ export function AudioEditorShell() {
 
               <div className="mt-8 rounded-2xl bg-slate-50 px-4 py-4 text-sm leading-7 text-slate-600">
                 {liveReady
-                  ? `Live processing is active on ${selectedStem.replace("_", " ")}. The song does not need to stop when you move these controls.`
-                  : "Upload a song and wait for stem analysis to enable the live browser-side audio engine."}
+                  ? `You are editing ${selectedStem.replace("_", " ")}. Its settings stay saved while the track keeps playing.`
+                  : "Upload a track and wait for the editable layers to finish loading."}
               </div>
             </section>
           </section>

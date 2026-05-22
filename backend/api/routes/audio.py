@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
+import subprocess
 from uuid import uuid4
 
 import numpy as np
@@ -115,6 +117,74 @@ def apply_filter_chain(
             depth=min(max(effect_8d_depth, 0.0), 1.0),
         )
     return processed
+
+
+def parse_stem_settings(raw_value: str | None) -> dict[str, dict[str, object]]:
+    """Parse a JSON map of per-stem live settings."""
+
+    if not raw_value:
+        return {}
+
+    try:
+        parsed = json.loads(raw_value)
+    except json.JSONDecodeError as error:  # pragma: no cover - request validation path
+        raise HTTPException(status_code=422, detail="Invalid stem_settings payload.") from error
+
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=422, detail="stem_settings must be an object.")
+
+    return {
+        str(key): value
+        for key, value in parsed.items()
+        if isinstance(key, str) and isinstance(value, dict)
+    }
+
+
+def render_stem_settings_mix(
+    stems: dict[str, np.ndarray],
+    sample_rate: int,
+    stem_settings: dict[str, dict[str, object]],
+) -> np.ndarray:
+    """Render a full mix from per-stem settings."""
+
+    processed_stems = {name: audio.copy() for name, audio in stems.items()}
+
+    full_mix_settings = stem_settings.get("full_mix")
+    if full_mix_settings:
+        processed = mix_stems(processed_stems)
+        return apply_filter_chain(
+            processed,
+            sample_rate,
+            float(full_mix_settings.get("bassGain", 0.0)),
+            float(full_mix_settings.get("bassCutoff", DEFAULT_BASS_CUTOFF_HZ)),
+            float(full_mix_settings.get("eightDSpeed", 0.55)),
+            float(full_mix_settings.get("eightDDepth", 0.0)) / 100.0,
+            [float(value) for value in full_mix_settings.get("eqGains", [])],
+            float(full_mix_settings.get("reverbMix", 0.0)) / 100.0,
+            float(full_mix_settings.get("reverbDecay", DEFAULT_REVERB_DECAY_SECONDS)),
+        )
+
+    for target_stem, settings in stem_settings.items():
+        if target_stem == "full_mix":
+            continue
+
+        resolved_stem_name = resolve_target_stem_name(target_stem)
+        if resolved_stem_name is None or resolved_stem_name not in processed_stems:
+            continue
+
+        processed_stems[resolved_stem_name] = apply_filter_chain(
+            processed_stems[resolved_stem_name],
+            sample_rate,
+            float(settings.get("bassGain", 0.0)),
+            float(settings.get("bassCutoff", DEFAULT_BASS_CUTOFF_HZ)),
+            float(settings.get("eightDSpeed", 0.55)),
+            float(settings.get("eightDDepth", 0.0)) / 100.0,
+            [float(value) for value in settings.get("eqGains", [])],
+            float(settings.get("reverbMix", 0.0)) / 100.0,
+            float(settings.get("reverbDecay", DEFAULT_REVERB_DECAY_SECONDS)),
+        )
+
+    return mix_stems(processed_stems)
 
 
 def build_stem_urls(session_id: str, available_stems: list[str]) -> dict[str, str]:
@@ -308,4 +378,67 @@ async def render_equalized_audio(
     except HTTPException:
         raise
     except Exception as error:  # pragma: no cover - local preview path
+        return JSONResponse({"error": str(error)}, status_code=500)
+
+
+@router.post("/export-mp3", response_model=None)
+async def export_audio_mp3(
+    session_id: str = Form(...),
+    stem_settings: str = Form(...),
+) -> Response:
+    """Render the current live mix and convert it to MP3 with ffmpeg.
+
+    If ffmpeg is not available locally, fall back to returning the rendered WAV.
+    """
+
+    try:
+        ensure_preview_dirs()
+        stems, sample_rate = load_session_stems(session_id)
+        parsed_stem_settings = parse_stem_settings(stem_settings)
+        token = uuid4().hex
+        wav_path = PREVIEW_RENDERS / f"{token}-{session_id}-export.wav"
+        mp3_path = PREVIEW_RENDERS / f"{token}-{session_id}-export.mp3"
+
+        rendered_audio = render_stem_settings_mix(stems, sample_rate, parsed_stem_settings)
+        save_audio(wav_path, rendered_audio, sample_rate)
+
+        if shutil.which("ffmpeg") is None:
+            return FileResponse(
+                path=wav_path,
+                media_type="audio/wav",
+                filename=wav_path.name,
+                headers={"X-Export-Format": "wav"},
+            )
+
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(wav_path),
+                "-codec:a",
+                "libmp3lame",
+                "-q:a",
+                "2",
+                str(mp3_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        return FileResponse(
+            path=mp3_path,
+            media_type="audio/mpeg",
+            filename=mp3_path.name,
+            headers={"X-Export-Format": "mp3"},
+        )
+    except HTTPException:
+        raise
+    except subprocess.CalledProcessError as error:  # pragma: no cover - local export path
+        raise HTTPException(
+            status_code=500,
+            detail=error.stderr.strip() or "ffmpeg failed during MP3 export.",
+        ) from error
+    except Exception as error:  # pragma: no cover - local export path
         return JSONResponse({"error": str(error)}, status_code=500)
