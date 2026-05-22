@@ -20,6 +20,6 @@ COPY src /app/src
 
 RUN mkdir -p /app/.api-temp/sessions /app/.api-temp/renders /app/.api-temp/uploads /app/.api-temp/torch /app/.api-temp/cache
 
-EXPOSE 3000
+EXPOSE 8000
 
-CMD ["uvicorn", "api.server:app", "--host", "0.0.0.0", "--port", "3000"]
+CMD ["sh", "-c", "uvicorn api.server:app --host 0.0.0.0 --port ${PORT}"]
