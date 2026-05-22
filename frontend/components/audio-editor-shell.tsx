@@ -19,6 +19,7 @@ const BACKEND_URL =
 
 const EQ_BANDS = [60, 150, 400, 1000, 2500, 6000, 16000] as const;
 const DEFAULT_EQ_GAINS = [0, 0, 0, 0, 0, 0, 0];
+const DEFAULT_REVERB_DECAY = 1.4;
 const STEM_COLORS: Record<string, string> = {
   full_mix: "rgba(100, 68, 248, 0.18)",
   vocals: "rgba(255, 112, 147, 0.22)",
@@ -36,6 +37,11 @@ const STEM_BORDERS: Record<string, string> = {
   other: "#9370db",
 };
 
+type StemOption = {
+  value: string;
+  label: string;
+};
+
 type TimelineFilter = {
   id: string;
   target_stem: string;
@@ -49,6 +55,129 @@ type TimelineFilter = {
   effect_8d_speed: number;
   effect_8d_depth: number;
 };
+
+type AnalyzeUploadResponse = {
+  session_id: string;
+  available_stems?: string[];
+  stem_options?: StemOption[];
+  stem_urls?: Record<string, string>;
+};
+
+type StemUiSettings = {
+  bassGain: number;
+  bassCutoff: number;
+  eqGains: number[];
+  reverbMix: number;
+  reverbDecay: number;
+  eightDSpeed: number;
+  eightDDepth: number;
+};
+
+type ChainSettings = {
+  bassGainDb: number;
+  bassCutoffHz: number;
+  eqGains: number[];
+  reverbMix: number;
+  reverbDecaySeconds: number;
+  eightDSpeed: number;
+  eightDDepth: number;
+};
+
+type EffectChain = {
+  input: GainNode;
+  bass: BiquadFilterNode;
+  eqFilters: BiquadFilterNode[];
+  convolver: ConvolverNode;
+  dryGain: GainNode;
+  wetGain: GainNode;
+  panner: StereoPannerNode;
+  outputGain: GainNode;
+  lfo: OscillatorNode;
+  lfoDepth: GainNode;
+};
+
+type StemChannel = {
+  name: string;
+  audio: HTMLAudioElement;
+  source: MediaElementAudioSourceNode;
+  chain: EffectChain;
+};
+
+type LiveStemEngine = {
+  context: AudioContext;
+  masterGain: GainNode;
+  masterChain: EffectChain;
+  stems: Record<string, StemChannel>;
+  clock: HTMLAudioElement;
+  dispose: () => void;
+};
+
+function createDefaultStemUiSettings(): StemUiSettings {
+  return {
+    bassGain: 0,
+    bassCutoff: 120,
+    eqGains: [...DEFAULT_EQ_GAINS],
+    reverbMix: 0,
+    reverbDecay: DEFAULT_REVERB_DECAY,
+    eightDSpeed: 0.55,
+    eightDDepth: 0,
+  };
+}
+
+function toChainSettings(settings: StemUiSettings): ChainSettings {
+  return {
+    bassGainDb: settings.bassGain,
+    bassCutoffHz: settings.bassCutoff,
+    eqGains: settings.eqGains,
+    reverbMix: settings.reverbMix / 100,
+    reverbDecaySeconds: settings.reverbDecay,
+    eightDSpeed: settings.eightDSpeed,
+    eightDDepth: settings.eightDDepth / 100,
+  };
+}
+
+function createBrowserCacheKey(file: File) {
+  return `audiofx-live-settings:${file.name}:${file.size}:${file.lastModified}`;
+}
+
+function loadCachedStemSettings(cacheKey: string | null) {
+  if (!cacheKey || typeof window === "undefined") {
+    return null;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(cacheKey);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Record<string, StemUiSettings>;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeStemSettings(
+  options: StemOption[],
+  cached: Record<string, StemUiSettings> | null,
+) {
+  const normalized: Record<string, StemUiSettings> = {};
+  for (const option of options) {
+    normalized[option.value] = cached?.[option.value]
+      ? {
+          ...createDefaultStemUiSettings(),
+          ...cached[option.value],
+          eqGains: Array.isArray(cached[option.value].eqGains)
+            ? [...cached[option.value].eqGains]
+            : [...DEFAULT_EQ_GAINS],
+        }
+      : createDefaultStemUiSettings();
+  }
+  if (!normalized.full_mix) {
+    normalized.full_mix = createDefaultStemUiSettings();
+  }
+  return normalized;
+}
 
 function formatTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) {
@@ -97,10 +226,332 @@ function createEightDCurve(speed: number, depth: number) {
   return { path, markerPoint };
 }
 
+function applyUiSettings(
+  settings: StemUiSettings,
+  controls: {
+    setBassGain: (value: number) => void;
+    setBassCutoff: (value: number) => void;
+    setEqGains: (value: number[]) => void;
+    setReverbMix: (value: number) => void;
+    setReverbDecay: (value: number) => void;
+    setEightDSpeed: (value: number) => void;
+    setEightDDepth: (value: number) => void;
+  },
+) {
+  controls.setBassGain(settings.bassGain);
+  controls.setBassCutoff(settings.bassCutoff);
+  controls.setEqGains([...settings.eqGains]);
+  controls.setReverbMix(settings.reverbMix);
+  controls.setReverbDecay(settings.reverbDecay);
+  controls.setEightDSpeed(settings.eightDSpeed);
+  controls.setEightDDepth(settings.eightDDepth);
+}
+
+function resolveStemTarget(targetStem: string): string | null {
+  if (targetStem === "full_mix") {
+    return null;
+  }
+  if (targetStem === "synth") {
+    return "other";
+  }
+  return targetStem;
+}
+
+function waitForMediaReady(audio: HTMLAudioElement) {
+  return new Promise<void>((resolve, reject) => {
+    const onReady = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error(`Could not load ${audio.currentSrc || audio.src}`));
+    };
+    const cleanup = () => {
+      audio.removeEventListener("loadedmetadata", onReady);
+      audio.removeEventListener("canplay", onReady);
+      audio.removeEventListener("error", onError);
+    };
+
+    if (audio.readyState >= 1) {
+      resolve();
+      return;
+    }
+
+    audio.addEventListener("loadedmetadata", onReady);
+    audio.addEventListener("canplay", onReady);
+    audio.addEventListener("error", onError);
+    audio.load();
+  });
+}
+
+function createImpulseResponse(
+  context: AudioContext,
+  decaySeconds: number,
+  channels = 2,
+) {
+  const sampleFrames = Math.max(
+    Math.floor(context.sampleRate * Math.max(decaySeconds, 0.2)),
+    1024,
+  );
+  const impulse = context.createBuffer(channels, sampleFrames, context.sampleRate);
+
+  for (let channel = 0; channel < channels; channel += 1) {
+    const data = impulse.getChannelData(channel);
+    for (let index = 0; index < sampleFrames; index += 1) {
+      const decay = Math.pow(1 - index / sampleFrames, 1.85);
+      data[index] = (Math.random() * 2 - 1) * decay;
+    }
+  }
+
+  return impulse;
+}
+
+function smoothParam(param: AudioParam, context: AudioContext, nextValue: number) {
+  param.cancelScheduledValues(context.currentTime);
+  param.setValueAtTime(param.value, context.currentTime);
+  param.linearRampToValueAtTime(nextValue, context.currentTime + 0.08);
+}
+
+function createEffectChain(
+  context: AudioContext,
+  destination: AudioNode,
+  impulse: AudioBuffer,
+) {
+  const input = context.createGain();
+  const bass = context.createBiquadFilter();
+  bass.type = "lowshelf";
+  bass.frequency.value = 120;
+  bass.gain.value = 0;
+
+  let tail: AudioNode = bass;
+  const eqFilters = EQ_BANDS.map((band) => {
+    const filter = context.createBiquadFilter();
+    filter.type = "peaking";
+    filter.frequency.value = band;
+    filter.Q.value = band >= 1000 ? 1.0 : 0.85;
+    filter.gain.value = 0;
+    tail.connect(filter);
+    tail = filter;
+    return filter;
+  });
+
+  const dryGain = context.createGain();
+  dryGain.gain.value = 1;
+  const convolver = context.createConvolver();
+  convolver.buffer = impulse;
+  const wetGain = context.createGain();
+  wetGain.gain.value = 0;
+  const panner = context.createStereoPanner();
+  panner.pan.value = 0;
+  const outputGain = context.createGain();
+  outputGain.gain.value = 1;
+
+  const lfo = context.createOscillator();
+  lfo.type = "sine";
+  lfo.frequency.value = 0.55;
+  const lfoDepth = context.createGain();
+  lfoDepth.gain.value = 0;
+
+  input.connect(bass);
+  tail.connect(dryGain);
+  tail.connect(convolver);
+  convolver.connect(wetGain);
+  dryGain.connect(panner);
+  wetGain.connect(panner);
+  panner.connect(outputGain);
+  outputGain.connect(destination);
+  lfo.connect(lfoDepth);
+  lfoDepth.connect(panner.pan);
+  lfo.start();
+
+  return {
+    input,
+    bass,
+    eqFilters,
+    convolver,
+    dryGain,
+    wetGain,
+    panner,
+    outputGain,
+    lfo,
+    lfoDepth,
+  };
+}
+
+function resetChain(
+  context: AudioContext,
+  chain: EffectChain,
+  keepReverbTail = false,
+) {
+  smoothParam(chain.bass.gain, context, 0);
+  smoothParam(chain.bass.frequency, context, 120);
+  chain.eqFilters.forEach((filter) => smoothParam(filter.gain, context, 0));
+  smoothParam(chain.dryGain.gain, context, 1);
+  smoothParam(chain.wetGain.gain, context, keepReverbTail ? chain.wetGain.gain.value : 0);
+  smoothParam(chain.lfo.frequency, context, 0.55);
+  smoothParam(chain.lfoDepth.gain, context, 0);
+}
+
+function applyChainSettings(
+  context: AudioContext,
+  chain: EffectChain,
+  settings: ChainSettings,
+) {
+  smoothParam(chain.bass.gain, context, settings.bassGainDb);
+  smoothParam(chain.bass.frequency, context, settings.bassCutoffHz);
+  chain.eqFilters.forEach((filter, index) => {
+    smoothParam(filter.gain, context, settings.eqGains[index] ?? 0);
+  });
+  chain.convolver.buffer = createImpulseResponse(context, settings.reverbDecaySeconds);
+  smoothParam(chain.dryGain.gain, context, Math.max(0, 1 - settings.reverbMix));
+  smoothParam(chain.wetGain.gain, context, settings.reverbMix);
+  smoothParam(chain.lfo.frequency, context, Math.max(0.05, settings.eightDSpeed));
+  smoothParam(chain.lfoDepth.gain, context, Math.min(Math.max(settings.eightDDepth, 0), 1));
+}
+
+function syncStemTimes(engine: LiveStemEngine, nextTime: number) {
+  Object.values(engine.stems).forEach((channel) => {
+    if (Math.abs(channel.audio.currentTime - nextTime) > 0.05) {
+      channel.audio.currentTime = nextTime;
+    }
+  });
+}
+
+function pauseStemEngine(engine: LiveStemEngine) {
+  Object.values(engine.stems).forEach((channel) => channel.audio.pause());
+}
+
+async function playStemEngine(engine: LiveStemEngine, nextTime: number) {
+  syncStemTimes(engine, nextTime);
+  if (engine.context.state === "suspended") {
+    await engine.context.resume();
+  }
+
+  await Promise.all(Object.values(engine.stems).map((channel) => channel.audio.play()));
+}
+
+async function createLiveStemEngine(
+  stemUrls: Record<string, string>,
+) {
+  const entries = Object.entries(stemUrls);
+  if (entries.length === 0) {
+    throw new Error("The backend analysis did not return any playable stems.");
+  }
+
+  const context = new AudioContext();
+  const masterGain = context.createGain();
+  masterGain.gain.value = 0.8;
+  masterGain.connect(context.destination);
+
+  const masterChain = createEffectChain(
+    context,
+    masterGain,
+    createImpulseResponse(context, DEFAULT_REVERB_DECAY),
+  );
+
+  const stems: Record<string, StemChannel> = {};
+  for (const [stemName, relativeUrl] of entries) {
+    const audio = new Audio(new URL(relativeUrl, BACKEND_URL).toString());
+    audio.crossOrigin = "anonymous";
+    audio.preload = "auto";
+    await waitForMediaReady(audio);
+
+    const source = context.createMediaElementSource(audio);
+    const chain = createEffectChain(
+      context,
+      masterChain.input,
+      createImpulseResponse(context, DEFAULT_REVERB_DECAY),
+    );
+    source.connect(chain.input);
+
+    stems[stemName] = {
+      name: stemName,
+      audio,
+      source,
+      chain,
+    };
+  }
+
+  await context.suspend();
+  const clock = stems[entries[0][0]].audio;
+
+  return {
+    context,
+    masterGain,
+    masterChain,
+    stems,
+    clock,
+    dispose() {
+      pauseStemEngine(this);
+      Object.values(this.stems).forEach((channel) => {
+        channel.source.disconnect();
+        channel.chain.lfo.stop();
+        channel.chain.lfo.disconnect();
+        channel.chain.lfoDepth.disconnect();
+        channel.chain.input.disconnect();
+        channel.chain.bass.disconnect();
+        channel.chain.eqFilters.forEach((filter) => filter.disconnect());
+        channel.chain.convolver.disconnect();
+        channel.chain.dryGain.disconnect();
+        channel.chain.wetGain.disconnect();
+        channel.chain.panner.disconnect();
+        channel.chain.outputGain.disconnect();
+        channel.audio.src = "";
+      });
+      this.masterChain.lfo.stop();
+      this.masterChain.lfo.disconnect();
+      this.masterChain.lfoDepth.disconnect();
+      this.masterChain.input.disconnect();
+      this.masterChain.bass.disconnect();
+      this.masterChain.eqFilters.forEach((filter) => filter.disconnect());
+      this.masterChain.convolver.disconnect();
+      this.masterChain.dryGain.disconnect();
+      this.masterChain.wetGain.disconnect();
+      this.masterChain.panner.disconnect();
+      this.masterChain.outputGain.disconnect();
+      this.masterGain.disconnect();
+      void this.context.close();
+    },
+  };
+}
+
+function applyAllLiveSettingsToEngine(
+  engine: LiveStemEngine,
+  settingsByStem: Record<string, StemUiSettings>,
+) {
+  Object.values(engine.stems).forEach((channel) => resetChain(engine.context, channel.chain));
+  resetChain(engine.context, engine.masterChain);
+
+  const masterSettings = settingsByStem.full_mix;
+  if (masterSettings) {
+    applyChainSettings(engine.context, engine.masterChain, toChainSettings(masterSettings));
+  }
+
+  for (const [targetStem, settings] of Object.entries(settingsByStem)) {
+    if (targetStem === "full_mix") {
+      continue;
+    }
+
+    const resolvedTarget = resolveStemTarget(targetStem);
+    if (!resolvedTarget) {
+      continue;
+    }
+
+    const channel = engine.stems[resolvedTarget];
+    if (!channel) {
+      continue;
+    }
+
+    applyChainSettings(engine.context, channel.chain, toChainSettings(settings));
+  }
+}
+
 export function AudioEditorShell() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const uploadedFileRef = useRef<File | null>(null);
+  const liveEngineRef = useRef<LiveStemEngine | null>(null);
+  const isLoadingProfileRef = useRef(false);
 
   const [fileName, setFileName] = useState("Upload a song");
   const [duration, setDuration] = useState(0);
@@ -108,28 +559,33 @@ export function AudioEditorShell() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(80);
   const [originalUrl, setOriginalUrl] = useState<string | null>(null);
-  const [processedUrl, setProcessedUrl] = useState<string | null>(null);
-  const [activeVersion, setActiveVersion] = useState<"original" | "processed">("original");
+  const [playbackMode, setPlaybackMode] = useState<"original" | "live_stems">("original");
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [stemOptions, setStemOptions] = useState<Array<{ value: string; label: string }>>([
+  const [projectCacheKey, setProjectCacheKey] = useState<string | null>(null);
+  const [stemOptions, setStemOptions] = useState<StemOption[]>([
     { value: "full_mix", label: "Full Mix" },
   ]);
   const [selectedStem, setSelectedStem] = useState("full_mix");
+  const [stemSettingsByTarget, setStemSettingsByTarget] = useState<Record<string, StemUiSettings>>(
+    {
+      full_mix: createDefaultStemUiSettings(),
+    },
+  );
   const [timelineStart, setTimelineStart] = useState(0);
   const [timelineEnd, setTimelineEnd] = useState(12);
   const [timelineFilters, setTimelineFilters] = useState<TimelineFilter[]>([]);
   const [selectedTimelineId, setSelectedTimelineId] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [bassGain, setBassGain] = useState(0);
-  const [bassCutoff, setBassCutoff] = useState(120);
-  const [reverbMix, setReverbMix] = useState(0);
-  const [reverbDecay, setReverbDecay] = useState(1.4);
-  const [eightDSpeed, setEightDSpeed] = useState(0.55);
-  const [eightDDepth, setEightDDepth] = useState(0);
-  const [eqGains, setEqGains] = useState<number[]>(DEFAULT_EQ_GAINS);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [liveReady, setLiveReady] = useState(false);
+  const [bassGain, setBassGain] = useState(createDefaultStemUiSettings().bassGain);
+  const [bassCutoff, setBassCutoff] = useState(createDefaultStemUiSettings().bassCutoff);
+  const [reverbMix, setReverbMix] = useState(createDefaultStemUiSettings().reverbMix);
+  const [reverbDecay, setReverbDecay] = useState(createDefaultStemUiSettings().reverbDecay);
+  const [eightDSpeed, setEightDSpeed] = useState(createDefaultStemUiSettings().eightDSpeed);
+  const [eightDDepth, setEightDDepth] = useState(createDefaultStemUiSettings().eightDDepth);
+  const [eqGains, setEqGains] = useState<number[]>(createDefaultStemUiSettings().eqGains);
   const [statusText, setStatusText] = useState(
-    "Frontend only uploads and plays audio. Bass boost and EQ rendering come from the backend.",
+    "Backend analyzes stems once. After that, bass, EQ, reverb, and 8D move to the browser for live playback.",
   );
   const [processingError, setProcessingError] = useState<string | null>(null);
 
@@ -138,9 +594,9 @@ export function AudioEditorShell() {
     () => createEightDCurve(eightDSpeed, eightDDepth),
     [eightDDepth, eightDSpeed],
   );
-  const activeUrl = activeVersion === "processed" && processedUrl ? processedUrl : originalUrl;
   const selectedTimelineFilter =
     timelineFilters.find((region) => region.id === selectedTimelineId) ?? null;
+  const liveControlsDisabled = isAnalyzing || !liveReady;
 
   useEffect(() => {
     return () => {
@@ -148,38 +604,161 @@ export function AudioEditorShell() {
         URL.revokeObjectURL(originalUrl);
       }
 
-      if (processedUrl) {
-        URL.revokeObjectURL(processedUrl);
+      if (liveEngineRef.current) {
+        liveEngineRef.current.dispose();
+        liveEngineRef.current = null;
       }
     };
-  }, [originalUrl, processedUrl]);
+  }, [originalUrl]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = volume / 100;
+    }
+    if (liveEngineRef.current) {
+      liveEngineRef.current.masterGain.gain.value = volume / 100;
+    }
+  }, [volume]);
+
+  useEffect(() => {
+    const currentSettings =
+      stemSettingsByTarget[selectedStem] ?? createDefaultStemUiSettings();
+    isLoadingProfileRef.current = true;
+    applyUiSettings(currentSettings, {
+      setBassGain,
+      setBassCutoff,
+      setEqGains,
+      setReverbMix,
+      setReverbDecay,
+      setEightDSpeed,
+      setEightDDepth,
+    });
+    queueMicrotask(() => {
+      isLoadingProfileRef.current = false;
+    });
+  }, [selectedStem]);
+
+  useEffect(() => {
+    if (isLoadingProfileRef.current) {
+      return;
+    }
+
+    setStemSettingsByTarget((current) => ({
+      ...current,
+      [selectedStem]: {
+        bassGain,
+        bassCutoff,
+        eqGains: [...eqGains],
+        reverbMix,
+        reverbDecay,
+        eightDSpeed,
+        eightDDepth,
+      },
+    }));
+  }, [
+    bassCutoff,
+    bassGain,
+    eightDDepth,
+    eightDSpeed,
+    eqGains,
+    reverbDecay,
+    reverbMix,
+    selectedStem,
+  ]);
+
+  useEffect(() => {
+    if (!projectCacheKey || typeof window === "undefined") {
+      return;
+    }
+
+    window.localStorage.setItem(projectCacheKey, JSON.stringify(stemSettingsByTarget));
+  }, [projectCacheKey, stemSettingsByTarget]);
+
+  useEffect(() => {
+    const engine = liveEngineRef.current;
+    if (!engine) {
+      return;
+    }
+
+    applyAllLiveSettingsToEngine(engine, stemSettingsByTarget);
+  }, [stemSettingsByTarget]);
+
+  useEffect(() => {
+    if (!sessionId) {
+      return;
+    }
+
+    setStatusText(
+      `Live profiles are cached in this browser for ${fileName}. ${selectedStem.replace(
+        "_",
+        " ",
+      )} now has its own settings and the other stems keep theirs.`,
+    );
+  }, [selectedStem, sessionId, fileName]);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      return;
+    }
+
+    let frameId = 0;
+    const tick = () => {
+      if (playbackMode === "original" && audioRef.current) {
+        setCurrentTime(audioRef.current.currentTime || 0);
+        if (audioRef.current.ended) {
+          setIsPlaying(false);
+        }
+      } else if (playbackMode === "live_stems" && liveEngineRef.current) {
+        setCurrentTime(liveEngineRef.current.clock.currentTime || 0);
+        if (liveEngineRef.current.clock.ended) {
+          setIsPlaying(false);
+        }
+      }
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isPlaying, playbackMode]);
 
   function triggerUpload() {
     fileInputRef.current?.click();
   }
 
+  function pauseCurrentMode() {
+    if (playbackMode === "original") {
+      audioRef.current?.pause();
+    } else if (liveEngineRef.current) {
+      pauseStemEngine(liveEngineRef.current);
+    }
+    setIsPlaying(false);
+  }
+
   function resetControls() {
-    setBassGain(0);
-    setBassCutoff(120);
-    setReverbMix(0);
-    setReverbDecay(1.4);
-    setEightDSpeed(0.55);
-    setEightDDepth(0);
-    setEqGains(DEFAULT_EQ_GAINS);
-    setSelectedStem("full_mix");
+    const defaults = createDefaultStemUiSettings();
+    setStemSettingsByTarget((current) => ({
+      ...current,
+      [selectedStem]: defaults,
+    }));
+    applyUiSettings(defaults, {
+      setBassGain,
+      setBassCutoff,
+      setEqGains,
+      setReverbMix,
+      setReverbDecay,
+      setEightDSpeed,
+      setEightDDepth,
+    });
     setTimelineStart(0);
     setTimelineEnd(Math.min(duration || 12, 12));
     setTimelineFilters([]);
     setSelectedTimelineId(null);
-    setProcessedUrl((current) => {
-      if (current) {
-        URL.revokeObjectURL(current);
-      }
-      return null;
-    });
-    setActiveVersion("original");
     setProcessingError(null);
-    setStatusText("Bass and EQ settings reset. You are listening to the original upload.");
+    setStatusText(
+      liveReady
+        ? `${selectedStem.replace("_", " ")} was reset. The other stem settings stay cached and active.`
+        : "Controls reset. Upload a song and wait for stem analysis to enable live processing.",
+    );
   }
 
   async function onSongSelected(event: ChangeEvent<HTMLInputElement>) {
@@ -188,36 +767,37 @@ export function AudioEditorShell() {
       return;
     }
 
-    uploadedFileRef.current = file;
+    pauseCurrentMode();
+    if (liveEngineRef.current) {
+      liveEngineRef.current.dispose();
+      liveEngineRef.current = null;
+    }
 
+    const cacheKey = createBrowserCacheKey(file);
+    setProjectCacheKey(cacheKey);
+    setLiveReady(false);
     setOriginalUrl((current) => {
       if (current) {
         URL.revokeObjectURL(current);
       }
       return URL.createObjectURL(file);
     });
-    setProcessedUrl((current) => {
-      if (current) {
-        URL.revokeObjectURL(current);
-      }
-      return null;
-    });
+    setPlaybackMode("original");
     setFileName(file.name);
     setCurrentTime(0);
     setDuration(0);
-    setIsPlaying(false);
     setSessionId(null);
     setStemOptions([{ value: "full_mix", label: "Full Mix" }]);
     setSelectedStem("full_mix");
+    setStemSettingsByTarget({ full_mix: createDefaultStemUiSettings() });
     setTimelineStart(0);
     setTimelineEnd(12);
     setTimelineFilters([]);
     setSelectedTimelineId(null);
     setIsAnalyzing(true);
-    setActiveVersion("original");
     setProcessingError(null);
     setStatusText(
-      "Song loaded. Backend is analyzing stems for vocals, drums, bass, and synth approximation...",
+      "Song loaded. Backend is separating stems once. When it finishes, bass/EQ/reverb/8D will run live in the browser.",
     );
 
     try {
@@ -235,14 +815,35 @@ export function AudioEditorShell() {
         throw new Error(payload?.error ?? payload?.detail ?? "Stem analysis failed.");
       }
 
-      const payload = (await response.json()) as {
-        session_id: string;
-        stem_options?: Array<{ value: string; label: string }>;
-      };
+      const payload = (await response.json()) as AnalyzeUploadResponse;
+      const nextStemOptions =
+        payload.stem_options?.length
+          ? payload.stem_options
+          : [{ value: "full_mix", label: "Full Mix" }];
+      const cachedSettings = loadCachedStemSettings(cacheKey);
+      const normalizedSettings = normalizeStemSettings(nextStemOptions, cachedSettings);
+
       setSessionId(payload.session_id);
-      setStemOptions(payload.stem_options?.length ? payload.stem_options : stemOptions);
+      setStemOptions(nextStemOptions);
+      setStemSettingsByTarget(normalizedSettings);
+      applyUiSettings(normalizedSettings.full_mix ?? createDefaultStemUiSettings(), {
+        setBassGain,
+        setBassCutoff,
+        setEqGains,
+        setReverbMix,
+        setReverbDecay,
+        setEightDSpeed,
+        setEightDDepth,
+      });
+
+      const liveEngine = await createLiveStemEngine(payload.stem_urls ?? {});
+      liveEngine.masterGain.gain.value = volume / 100;
+      liveEngineRef.current = liveEngine;
+      applyAllLiveSettingsToEngine(liveEngine, normalizedSettings);
+      setLiveReady(true);
+      setPlaybackMode("live_stems");
       setStatusText(
-        "Stem analysis finished. Select a stem and render backend effects only on that target.",
+        "Stem analysis finished. You are now in live stem mode. Each stem keeps its own cached settings while the song keeps playing.",
       );
     } catch (error) {
       const message =
@@ -255,36 +856,50 @@ export function AudioEditorShell() {
   }
 
   async function togglePlayback() {
-    const audio = audioRef.current;
-    if (!audio || !activeUrl) {
+    if (playbackMode === "original") {
+      const audio = audioRef.current;
+      if (!audio || !originalUrl) {
+        return;
+      }
+
+      if (audio.paused) {
+        await audio.play();
+        setIsPlaying(true);
+        return;
+      }
+
+      audio.pause();
+      setIsPlaying(false);
       return;
     }
 
-    if (audio.paused) {
-      await audio.play();
+    const engine = liveEngineRef.current;
+    if (!engine || !liveReady) {
+      return;
+    }
+
+    if (engine.clock.paused) {
+      await playStemEngine(engine, currentTime);
       setIsPlaying(true);
       return;
     }
 
-    audio.pause();
+    pauseStemEngine(engine);
     setIsPlaying(false);
   }
 
   function onSeek(nextValue: number) {
-    if (!audioRef.current) {
-      return;
-    }
-
-    audioRef.current.currentTime = nextValue;
     setCurrentTime(nextValue);
+    if (audioRef.current) {
+      audioRef.current.currentTime = nextValue;
+    }
+    if (liveEngineRef.current) {
+      syncStemTimes(liveEngineRef.current, nextValue);
+    }
   }
 
   function onVolumeChange(nextValue: number) {
     setVolume(nextValue);
-
-    if (audioRef.current) {
-      audioRef.current.volume = nextValue / 100;
-    }
   }
 
   function updateEqBand(index: number, nextValue: number) {
@@ -295,7 +910,9 @@ export function AudioEditorShell() {
 
   function addTimelineFilter() {
     if (selectedStem === "full_mix") {
-      setProcessingError("Choose a specific stem like vocals, drums, bass, or synth for a timeline region.");
+      setProcessingError(
+        "Choose a specific stem like vocals, drums, bass, or synth to save a region preset.",
+      );
       return;
     }
 
@@ -317,9 +934,9 @@ export function AudioEditorShell() {
     setTimelineFilters((current) => [...current, filter].sort((a, b) => a.start - b.start));
     setSelectedTimelineId(filter.id);
     setStatusText(
-      `Added a ${selectedStem.replace("_", " ")} filter region from ${formatTime(
+      `Saved a ${selectedStem.replace("_", " ")} region preset from ${formatTime(
         timelineStart,
-      )} to ${formatTime(safeEnd)}.`,
+      )} to ${formatTime(safeEnd)}. Click it later to recall those live settings.`,
     );
   }
 
@@ -331,85 +948,51 @@ export function AudioEditorShell() {
   }
 
   function loadTimelineFilter(region: TimelineFilter) {
+    const loadedSettings: StemUiSettings = {
+      bassGain: region.bass_gain_db,
+      bassCutoff: region.bass_cutoff_hz,
+      eqGains: [...region.eq_gains],
+      reverbMix: Math.round(region.reverb_mix * 100),
+      reverbDecay: region.reverb_decay_seconds,
+      eightDSpeed: region.effect_8d_speed,
+      eightDDepth: Math.round(region.effect_8d_depth * 100),
+    };
+
+    setStemSettingsByTarget((current) => ({
+      ...current,
+      [region.target_stem]: loadedSettings,
+    }));
     setSelectedTimelineId(region.id);
     setSelectedStem(region.target_stem);
     setTimelineStart(region.start);
     setTimelineEnd(region.end);
-    setBassGain(region.bass_gain_db);
-    setBassCutoff(region.bass_cutoff_hz);
-    setEqGains([...region.eq_gains]);
-    setReverbMix(Math.round(region.reverb_mix * 100));
-    setReverbDecay(region.reverb_decay_seconds);
-    setEightDSpeed(region.effect_8d_speed);
-    setEightDDepth(Math.round(region.effect_8d_depth * 100));
+    applyUiSettings(loadedSettings, {
+      setBassGain,
+      setBassCutoff,
+      setEqGains,
+      setReverbMix,
+      setReverbDecay,
+      setEightDSpeed,
+      setEightDDepth,
+    });
+    setStatusText(
+      `Loaded ${region.target_stem.replace("_", " ")} region settings into the live controls.`,
+    );
   }
 
-  async function renderProcessedAudio() {
-    if (!sessionId) {
-      setProcessingError("Upload a song and wait for stem analysis first.");
+  function switchPlaybackMode(nextMode: "original" | "live_stems") {
+    if (nextMode === playbackMode) {
       return;
     }
 
-    setIsProcessing(true);
-    setProcessingError(null);
-    setStatusText(
-      `Backend is rendering the ${selectedStem.replace("_", " ")} target with bass, EQ, reverb, and 8D...`,
-    );
-
-    try {
-      const formData = new FormData();
-      formData.append("session_id", sessionId);
-      formData.append("target_stem", selectedStem);
-      formData.append("bass_gain_db", String(bassGain));
-      formData.append("bass_cutoff_hz", String(bassCutoff));
-      formData.append("eq_gains", eqGains.join(","));
-      formData.append("reverb_mix", String(reverbMix / 100));
-      formData.append("reverb_decay_seconds", String(reverbDecay));
-      formData.append("effect_8d_speed", String(eightDSpeed));
-      formData.append("effect_8d_depth", String(eightDDepth / 100));
-      if (timelineFilters.length > 0) {
-        formData.append("timeline_filters", JSON.stringify(timelineFilters));
-      }
-
-      const response = await fetch(`${BACKEND_URL}/api/v1/audio/render-eq`, {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => null)) as
-          | { error?: string; detail?: string }
-          | null;
-        throw new Error(payload?.error ?? payload?.detail ?? "Backend render failed.");
-      }
-
-      const blob = await response.blob();
-      const nextUrl = URL.createObjectURL(blob);
-
-      setProcessedUrl((current) => {
-        if (current) {
-          URL.revokeObjectURL(current);
-        }
-        return nextUrl;
-      });
-      setActiveVersion("processed");
-      setCurrentTime(0);
-      setIsPlaying(false);
-      setStatusText(
-        `Processed version is ready. Backend render used bass, EQ, and ${
-          reverbMix > 0 ? "reverb, " : ""
-        }${
-          eightDDepth > 0 ? "8D motion" : "no 8D motion"
-        }${timelineFilters.length > 0 ? " across your timeline regions." : ` on ${selectedStem.replace("_", " ")}.`}`,
-      );
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Unexpected backend processing error.";
-      setProcessingError(message);
-      setStatusText("Backend rendering failed.");
-    } finally {
-      setIsProcessing(false);
+    pauseCurrentMode();
+    if (nextMode === "original" && audioRef.current) {
+      audioRef.current.currentTime = currentTime;
     }
+    if (nextMode === "live_stems" && liveEngineRef.current) {
+      syncStemTimes(liveEngineRef.current, currentTime);
+    }
+    setPlaybackMode(nextMode);
   }
 
   return (
@@ -429,11 +1012,11 @@ export function AudioEditorShell() {
                     AudioFX
                   </p>
                   <h1 className="mt-2 text-4xl font-semibold tracking-tight text-ink">
-                    Frontend Player, Backend Audio Engine
+                    Frontend Live Mixer, Backend Stem Analysis
                   </h1>
                   <p className="mt-3 max-w-2xl text-base leading-7 text-slate-500">
-                    The frontend only uploads and plays your file. Bass boost, EQ, reverb, and
-                    8D rendering are produced by the backend API and returned as processed audio.
+                    The backend only separates stems once. After that, the browser keeps the song
+                    running while you change bass, EQ, reverb, and 8D on the selected stem.
                   </p>
                 </div>
 
@@ -469,7 +1052,7 @@ export function AudioEditorShell() {
                   <button
                     type="button"
                     onClick={togglePlayback}
-                    disabled={!activeUrl}
+                    disabled={playbackMode === "original" ? !originalUrl : !liveReady}
                     className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-lilac-600 text-white transition hover:bg-lilac-700 disabled:cursor-not-allowed disabled:bg-slate-200"
                   >
                     {isPlaying ? <Pause className="h-7 w-7" /> : <Play className="h-7 w-7" />}
@@ -495,29 +1078,29 @@ export function AudioEditorShell() {
               <div className="mt-5 flex flex-wrap gap-3">
                 <button
                   type="button"
-                  onClick={() => setActiveVersion("original")}
+                  onClick={() => switchPlaybackMode("original")}
                   disabled={!originalUrl}
                   className={clsx(
                     "rounded-2xl border px-4 py-3 text-sm font-medium transition",
-                    activeVersion === "original"
+                    playbackMode === "original"
                       ? "border-lilac-300 bg-lilac-50 text-lilac-700"
                       : "border-slate-200 text-slate-600 hover:bg-slate-50",
                   )}
                 >
-                  Play Original
+                  Play Original Upload
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveVersion("processed")}
-                  disabled={!processedUrl}
+                  onClick={() => switchPlaybackMode("live_stems")}
+                  disabled={!liveReady}
                   className={clsx(
                     "rounded-2xl border px-4 py-3 text-sm font-medium transition",
-                    activeVersion === "processed"
+                    playbackMode === "live_stems"
                       ? "border-lilac-300 bg-lilac-50 text-lilac-700"
                       : "border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50",
                   )}
                 >
-                  Play Processed
+                  Play Live Stem Mix
                 </button>
               </div>
 
@@ -535,10 +1118,7 @@ export function AudioEditorShell() {
                   {duration > 0
                     ? timelineFilters.map((region) => {
                         const left = (region.start / duration) * 100;
-                        const width = Math.max(
-                          2,
-                          ((region.end - region.start) / duration) * 100,
-                        );
+                        const width = Math.max(2, ((region.end - region.start) / duration) * 100);
                         const isSelected = region.id === selectedTimelineId;
                         return (
                           <button
@@ -555,7 +1135,7 @@ export function AudioEditorShell() {
                                 ? "0 0 0 2px rgba(100, 68, 248, 0.22)"
                                 : "none",
                             }}
-                            onClick={() => setSelectedTimelineId(region.id)}
+                            onClick={() => loadTimelineFilter(region)}
                           >
                             <span className={styles.timelineRegionLabel}>
                               {region.target_stem.replace("_", " ")}
@@ -573,7 +1153,7 @@ export function AudioEditorShell() {
                     step={0.1}
                     value={Math.min(currentTime, duration || 0)}
                     onChange={(event) => onSeek(Number(event.target.value))}
-                    disabled={!activeUrl || duration <= 0}
+                    disabled={duration <= 0}
                   />
                 </div>
                 <div className="mt-5 grid gap-4 md:grid-cols-[1fr_1fr_auto]">
@@ -609,10 +1189,10 @@ export function AudioEditorShell() {
                     <button
                       type="button"
                       onClick={addTimelineFilter}
-                      disabled={!sessionId || isAnalyzing}
+                      disabled={liveControlsDisabled}
                       className="inline-flex w-full items-center justify-center rounded-2xl border border-lilac-200 px-4 py-3 text-sm font-medium text-lilac-700 transition hover:bg-lilac-50 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      Add Region
+                      Save Region Preset
                     </button>
                   </div>
                 </div>
@@ -687,7 +1267,10 @@ export function AudioEditorShell() {
                             </div>
                           </div>
                           <div className="text-right text-sm text-slate-500">
-                            <div>{region.bass_gain_db > 0 ? `+${region.bass_gain_db}` : region.bass_gain_db} dB bass</div>
+                            <div>
+                              {region.bass_gain_db > 0 ? `+${region.bass_gain_db}` : region.bass_gain_db} dB
+                              {" "}bass
+                            </div>
                             <div>{Math.round(region.effect_8d_depth * 100)}% 8D</div>
                           </div>
                         </button>
@@ -698,11 +1281,13 @@ export function AudioEditorShell() {
                   {selectedTimelineFilter ? (
                     <div className="mt-4 rounded-2xl bg-slate-50 px-4 py-4 text-sm leading-7 text-slate-600">
                       <div>
-                        Selected: <strong>{selectedTimelineFilter.target_stem.replace("_", " ")}</strong>
+                        Selected:{" "}
+                        <strong>{selectedTimelineFilter.target_stem.replace("_", " ")}</strong>
                       </div>
                       <div>
                         Bass: {selectedTimelineFilter.bass_gain_db > 0 ? "+" : ""}
-                        {selectedTimelineFilter.bass_gain_db} dB at {selectedTimelineFilter.bass_cutoff_hz} Hz
+                        {selectedTimelineFilter.bass_gain_db} dB at{" "}
+                        {selectedTimelineFilter.bass_cutoff_hz} Hz
                       </div>
                       <div>
                         Reverb: {Math.round(selectedTimelineFilter.reverb_mix * 100)}% for{" "}
@@ -724,7 +1309,7 @@ export function AudioEditorShell() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Bass Boost</p>
-                  <h3 className="mt-2 text-3xl font-semibold text-ink">Backend Low Shelf</h3>
+                  <h3 className="mt-2 text-3xl font-semibold text-ink">Live Low Shelf</h3>
                 </div>
                 <button
                   type="button"
@@ -746,7 +1331,7 @@ export function AudioEditorShell() {
                     className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
                     value={selectedStem}
                     onChange={(event) => setSelectedStem(event.target.value)}
-                    disabled={isAnalyzing || !sessionId}
+                    disabled={liveControlsDisabled}
                   >
                     {stemOptions.map((option) => (
                       <option key={option.value} value={option.value}>
@@ -768,6 +1353,7 @@ export function AudioEditorShell() {
                     step={1}
                     value={bassGain}
                     onChange={(event) => setBassGain(Number(event.target.value))}
+                    disabled={liveControlsDisabled}
                   />
                 </div>
 
@@ -783,6 +1369,7 @@ export function AudioEditorShell() {
                     step={5}
                     value={bassCutoff}
                     onChange={(event) => setBassCutoff(Number(event.target.value))}
+                    disabled={liveControlsDisabled}
                   />
                 </div>
               </div>
@@ -795,7 +1382,7 @@ export function AudioEditorShell() {
                 </div>
                 <div>
                   <p className="text-sm uppercase tracking-[0.2em] text-slate-400">8D Audio</p>
-                  <h3 className="mt-1 text-3xl font-semibold text-ink">Backend Motion</h3>
+                  <h3 className="mt-1 text-3xl font-semibold text-ink">Live Motion</h3>
                 </div>
               </div>
 
@@ -828,6 +1415,7 @@ export function AudioEditorShell() {
                     step={0.01}
                     value={eightDSpeed}
                     onChange={(event) => setEightDSpeed(Number(event.target.value))}
+                    disabled={liveControlsDisabled}
                   />
                 </div>
 
@@ -843,10 +1431,11 @@ export function AudioEditorShell() {
                     step={1}
                     value={eightDDepth}
                     onChange={(event) => setEightDDepth(Number(event.target.value))}
+                    disabled={liveControlsDisabled}
                   />
                   <p className="mt-3 text-sm leading-6 text-slate-500">
-                    Depth controls how far the sound moves into one ear and how long it stays
-                    there before crossing back.
+                    This is now live panning on the selected stem. The song keeps moving while the
+                    left-right motion updates.
                   </p>
                 </div>
               </div>
@@ -859,7 +1448,7 @@ export function AudioEditorShell() {
                 </div>
                 <div>
                   <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Reverb</p>
-                  <h3 className="mt-1 text-3xl font-semibold text-ink">Backend Space</h3>
+                  <h3 className="mt-1 text-3xl font-semibold text-ink">Live Space</h3>
                 </div>
               </div>
 
@@ -876,6 +1465,7 @@ export function AudioEditorShell() {
                     step={1}
                     value={reverbMix}
                     onChange={(event) => setReverbMix(Number(event.target.value))}
+                    disabled={liveControlsDisabled}
                   />
                 </div>
 
@@ -891,10 +1481,11 @@ export function AudioEditorShell() {
                     step={0.1}
                     value={reverbDecay}
                     onChange={(event) => setReverbDecay(Number(event.target.value))}
+                    disabled={liveControlsDisabled}
                   />
                   <p className="mt-3 text-sm leading-6 text-slate-500">
-                    Amount controls wet/dry mix. Decay controls how long the tail stays in the
-                    room.
+                    This reverb is also live in the browser, so you can keep the transport running
+                    and hear the space change immediately.
                   </p>
                 </div>
               </div>
@@ -907,7 +1498,7 @@ export function AudioEditorShell() {
                 </div>
                 <div>
                   <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Equalizer</p>
-                  <h3 className="mt-1 text-3xl font-semibold text-ink">Backend 7-Band EQ</h3>
+                  <h3 className="mt-1 text-3xl font-semibold text-ink">Live 7-Band EQ</h3>
                 </div>
               </div>
 
@@ -926,6 +1517,7 @@ export function AudioEditorShell() {
                         step={1}
                         value={eqGains[index]}
                         onChange={(event) => updateEqBand(index, Number(event.target.value))}
+                        disabled={liveControlsDisabled}
                       />
                     </div>
                     <span className="text-sm uppercase tracking-[0.14em] text-slate-400">
@@ -935,21 +1527,18 @@ export function AudioEditorShell() {
                 ))}
               </div>
 
-              <button
-                type="button"
-                onClick={renderProcessedAudio}
-                disabled={!originalUrl || !sessionId || isProcessing || isAnalyzing}
-                className="mt-8 inline-flex w-full items-center justify-center rounded-2xl bg-lilac-600 px-5 py-4 text-base font-medium text-white transition hover:bg-lilac-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-              >
-                {isProcessing ? "Rendering In Backend..." : "Render Bass, EQ, Reverb, And 8D In Backend"}
-              </button>
+              <div className="mt-8 rounded-2xl bg-slate-50 px-4 py-4 text-sm leading-7 text-slate-600">
+                {liveReady
+                  ? `Live processing is active on ${selectedStem.replace("_", " ")}. The song does not need to stop when you move these controls.`
+                  : "Upload a song and wait for stem analysis to enable the live browser-side audio engine."}
+              </div>
             </section>
           </section>
         </div>
 
         <audio
           ref={audioRef}
-          src={activeUrl ?? undefined}
+          src={originalUrl ?? undefined}
           preload="metadata"
           onLoadedMetadata={(event) => {
             const nextDuration = event.currentTarget.duration || 0;
@@ -958,8 +1547,13 @@ export function AudioEditorShell() {
             setTimelineStart(0);
             setTimelineEnd(Math.min(nextDuration || 12, 12));
           }}
-          onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+          onTimeUpdate={(event) => {
+            if (playbackMode === "original") {
+              setCurrentTime(event.currentTarget.currentTime);
+            }
+          }}
           onEnded={() => setIsPlaying(false)}
+          className="hidden"
         />
       </div>
     </main>

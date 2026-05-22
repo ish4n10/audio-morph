@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
+import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -19,6 +20,7 @@ from src.effects import apply_8d, apply_bass_boost, apply_equalizer, apply_rever
 from src.stem_analysis import (
     analyze_uploaded_audio,
     create_analysis_session,
+    load_analysis_metadata,
     load_session_stems,
     mix_stems,
     resolve_target_stem_name,
@@ -115,6 +117,15 @@ def apply_filter_chain(
     return processed
 
 
+def build_stem_urls(session_id: str, available_stems: list[str]) -> dict[str, str]:
+    """Build public URLs for each separated stem in one session."""
+
+    return {
+        stem_name: f"/api/v1/audio/sessions/{session_id}/stems/{stem_name}"
+        for stem_name in available_stems
+    }
+
+
 @router.post("/analyze-upload")
 async def analyze_upload(
     file: UploadFile = File(...),
@@ -136,9 +147,52 @@ async def analyze_upload(
             model_name=model_name,
             device=device,
         )
+        metadata["stem_urls"] = build_stem_urls(
+            str(metadata["session_id"]),
+            [str(stem_name) for stem_name in metadata.get("available_stems", [])],
+        )
         return metadata
     except Exception as error:  # pragma: no cover - local analysis path
         return JSONResponse({"error": str(error)}, status_code=500)
+
+
+@router.get("/sessions/{session_id}")
+def get_analysis_session(session_id: str) -> dict[str, object]:
+    """Return one previously analyzed session and its downloadable stem URLs."""
+
+    try:
+        metadata = load_analysis_metadata(session_id)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+    metadata["stem_urls"] = build_stem_urls(
+        session_id,
+        [str(stem_name) for stem_name in metadata.get("available_stems", [])],
+    )
+    return metadata
+
+
+@router.get("/sessions/{session_id}/stems/{stem_name}", response_model=None)
+def get_stem_audio(session_id: str, stem_name: str) -> Response:
+    """Serve one separated stem file for live client-side playback."""
+
+    try:
+        metadata = load_analysis_metadata(session_id)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+    available_stems = {str(item) for item in metadata.get("available_stems", [])}
+    if stem_name not in available_stems:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Stem `{stem_name}` is not available for session `{session_id}`.",
+        )
+
+    stem_path = Path(".api-temp") / "sessions" / session_id / "stems" / f"{stem_name}.wav"
+    if not stem_path.exists():
+        raise HTTPException(status_code=404, detail=f"Stem file not found: {stem_name}")
+
+    return FileResponse(path=stem_path, media_type="audio/wav", filename=stem_path.name)
 
 
 @router.post("/render-eq", response_model=None)
