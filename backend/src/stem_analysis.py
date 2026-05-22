@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from threading import Lock
+from typing import Any
 from uuid import uuid4
 
 import numpy as np
@@ -11,6 +13,8 @@ import numpy as np
 from .audio_io import load_audio, save_audio
 
 SESSIONS_ROOT = Path(".api-temp") / "sessions"
+MODEL_CACHE: dict[str, Any] = {}
+MODEL_CACHE_LOCK = Lock()
 STEM_OPTIONS = [
     {"value": "full_mix", "label": "Full Mix"},
     {"value": "vocals", "label": "Vocals"},
@@ -120,6 +124,21 @@ def mix_stems(stems: dict[str, np.ndarray]) -> np.ndarray:
     return mix
 
 
+def get_cached_demucs_model(model_name: str):
+    """Load a Demucs model once per process and reuse it across requests."""
+
+    from demucs.pretrained import get_model
+
+    with MODEL_CACHE_LOCK:
+        cached_model = MODEL_CACHE.get(model_name)
+        if cached_model is None:
+            cached_model = get_model(model_name)
+            cached_model.cpu()
+            cached_model.eval()
+            MODEL_CACHE[model_name] = cached_model
+        return cached_model
+
+
 def separate_stems_with_demucs(
     source_path: Path,
     model_name: str = "htdemucs",
@@ -134,7 +153,6 @@ def separate_stems_with_demucs(
     import torch
     from demucs.apply import BagOfModels, apply_model
     from demucs.audio import convert_audio
-    from demucs.pretrained import get_model
 
     from .audio_io import load_audio
 
@@ -156,9 +174,7 @@ def separate_stems_with_demucs(
         channels=2,
     )
 
-    model = get_model(model_name)
-    model.cpu()
-    model.eval()
+    model = get_cached_demucs_model(model_name)
 
     if model.samplerate != working_sample_rate or model.audio_channels != 2:
         audio_tensor = convert_audio(
