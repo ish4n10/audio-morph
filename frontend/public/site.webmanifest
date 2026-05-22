@@ -1,0 +1,17 @@
+{
+  "name": "Audio Morph",
+  "short_name": "Audio Morph",
+  "description": "Shape vocals, drums, bass, and the full mix live while the track plays.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f4ff",
+  "theme_color": "#6444f8",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
