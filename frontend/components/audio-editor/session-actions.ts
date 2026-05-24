@@ -25,13 +25,8 @@ export async function bootstrapDemoSession(
   volume: number,
   callbacks: DemoCallbacks,
 ) {
-  const response = await fetch(`${BACKEND_URL}/api/v1/audio/demo-session`);
-  if (!response.ok) {
-    return;
-  }
-
-  const payload = (await response.json()) as AnalyzeUploadResponse;
-  if (!payload.session_id || !payload.source_audio_url) {
+  const payload = await fetchDemoSession();
+  if (!payload || !payload.session_id || !payload.source_audio_url) {
     return;
   }
 
@@ -125,19 +120,83 @@ export async function analyzePreparedLinkSession(
 }
 
 async function fetchAnalyzedSession(sessionId: string) {
-  const response = await fetch(`${BACKEND_URL}/api/v1/audio/sessions/${sessionId}`);
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as
-      | { error?: string; detail?: string }
-      | null;
-    throw new Error(
-      payload?.error ??
-        payload?.detail ??
-        "The track analysis finished, but the session could not be loaded.",
-    );
+  const maxAttempts = 5;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const response = await fetch(`${BACKEND_URL}/api/v1/audio/sessions/${sessionId}`, {
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as
+        | { error?: string; detail?: string }
+        | null;
+      throw new Error(
+        payload?.error ??
+          payload?.detail ??
+          "The track analysis finished, but the session could not be loaded.",
+      );
+    }
+
+    const payload = (await response.json()) as AnalyzeUploadResponse;
+    if (isHydratedSessionPayload(payload)) {
+      return payload;
+    }
+
+    if (attempt < maxAttempts) {
+      await waitForSessionHydration(250 * attempt);
+      continue;
+    }
+
+    return payload;
   }
 
-  return (await response.json()) as AnalyzeUploadResponse;
+  throw new Error("The analyzed session could not be loaded.");
+}
+
+async function fetchDemoSession() {
+  const maxAttempts = 5;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const response = await fetch(`${BACKEND_URL}/api/v1/audio/demo-session`, {
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      return null;
+    }
+
+    const payload = (await response.json()) as AnalyzeUploadResponse;
+    if (!payload.session_id) {
+      return null;
+    }
+
+    if (isHydratedSessionPayload(payload)) {
+      return payload;
+    }
+
+    if (attempt < maxAttempts) {
+      await waitForSessionHydration(250 * attempt);
+    }
+  }
+
+  return null;
+}
+
+function isHydratedSessionPayload(payload: AnalyzeUploadResponse) {
+  if (!payload.source_audio_url) {
+    return false;
+  }
+
+  const availableStemCount = payload.available_stems?.length ?? 0;
+  if (availableStemCount === 0) {
+    return true;
+  }
+
+  const stemUrlCount = Object.keys(payload.stem_urls ?? {}).length;
+  return stemUrlCount >= availableStemCount;
+}
+
+function waitForSessionHydration(delayMs: number) {
+  return new Promise<void>((resolve) => {
+    window.setTimeout(resolve, delayMs);
+  });
 }
 
 export async function exportCurrentMix(params: {

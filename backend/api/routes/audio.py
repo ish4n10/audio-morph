@@ -284,6 +284,58 @@ def build_source_url(session_id: str) -> str:
     return f"/api/v1/audio/sessions/{session_id}/source"
 
 
+def build_demo_stem_urls(available_stems: list[str]) -> dict[str, str]:
+    """Build stable demo URLs for each separated stem."""
+
+    return {
+        stem_name: f"/api/v1/audio/demo-session/stems/{stem_name}"
+        for stem_name in available_stems
+    }
+
+
+def build_demo_source_url() -> str:
+    """Build the stable demo URL for the original source audio."""
+
+    return "/api/v1/audio/demo-session/source"
+
+
+def existing_available_stems(session_id: str, available_stems: list[str]) -> list[str]:
+    """Return only stems that physically exist for one session."""
+
+    stems_dir = resolve_session_dir(session_id) / "stems"
+    return [
+        stem_name
+        for stem_name in available_stems
+        if (stems_dir / f"{stem_name}.wav").exists()
+    ]
+
+
+def hydrate_session_payload(
+    session_id: str,
+    metadata: dict[str, object],
+    *,
+    use_demo_urls: bool = False,
+) -> dict[str, object]:
+    """Normalize one session payload for frontend consumption."""
+
+    normalized = dict(metadata)
+    available_stems = existing_available_stems(
+        session_id,
+        [str(stem_name) for stem_name in metadata.get("available_stems", [])],
+    )
+    normalized["session_id"] = session_id
+    normalized["available_stems"] = available_stems
+    normalized["stem_urls"] = (
+        build_demo_stem_urls(available_stems)
+        if use_demo_urls
+        else build_stem_urls(session_id, available_stems)
+    )
+    normalized["source_audio_url"] = (
+        build_demo_source_url() if use_demo_urls else build_source_url(session_id)
+    )
+    return normalized
+
+
 def guess_media_type(path: Path) -> str:
     """Guess a basic media type from the file extension."""
 
@@ -385,13 +437,9 @@ async def analyze_upload(
             model_name=model_name,
             device=device,
         )
-        metadata["stem_urls"] = build_stem_urls(
-            str(metadata["session_id"]),
-            [str(stem_name) for stem_name in metadata.get("available_stems", [])],
-        )
-        metadata["source_audio_url"] = build_source_url(str(metadata["session_id"]))
-        enforce_temp_storage_limits({str(metadata["session_id"])})
-        return metadata
+        session_id = str(metadata["session_id"])
+        enforce_temp_storage_limits({session_id})
+        return hydrate_session_payload(session_id, metadata)
     except Exception as error:  # pragma: no cover - local analysis path
         return JSONResponse({"error": str(error)}, status_code=500)
 
@@ -415,14 +463,10 @@ async def analyze_link(
             model_name=model_name,
             device=device,
         )
-        metadata["stem_urls"] = build_stem_urls(
-            str(metadata["session_id"]),
-            [str(stem_name) for stem_name in metadata.get("available_stems", [])],
-        )
-        metadata["source_audio_url"] = build_source_url(str(metadata["session_id"]))
         metadata["source_url"] = source_url
-        enforce_temp_storage_limits({str(metadata["session_id"])})
-        return metadata
+        session_id = str(metadata["session_id"])
+        enforce_temp_storage_limits({session_id})
+        return hydrate_session_payload(session_id, metadata)
     except Exception as error:  # pragma: no cover - local analysis path
         return JSONResponse({"error": str(error)}, status_code=500)
 
@@ -447,9 +491,8 @@ async def download_link(
             "stem_options": [{"value": "full_mix", "label": "Full Mix"}],
         }
         write_analysis_metadata(session_dir, metadata)
-        metadata["source_audio_url"] = build_source_url(session_id)
         enforce_temp_storage_limits({session_id})
-        return metadata
+        return hydrate_session_payload(session_id, metadata)
     except Exception as error:  # pragma: no cover - local download path
         return JSONResponse({"error": str(error)}, status_code=500)
 
@@ -477,19 +520,15 @@ async def analyze_existing_session(
             model_name=model_name,
             device=device,
         )
-        analyzed_metadata["stem_urls"] = build_stem_urls(
-            str(analyzed_metadata["session_id"]),
-            [str(stem_name) for stem_name in analyzed_metadata.get("available_stems", [])],
-        )
-        analyzed_metadata["source_audio_url"] = build_source_url(str(analyzed_metadata["session_id"]))
-        enforce_temp_storage_limits({str(analyzed_metadata["session_id"])})
-        return analyzed_metadata
+        analyzed_session_id = str(analyzed_metadata["session_id"])
+        enforce_temp_storage_limits({analyzed_session_id})
+        return hydrate_session_payload(analyzed_session_id, analyzed_metadata)
     except Exception as error:  # pragma: no cover - local analysis path
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
-@router.get("/sessions/{session_id}")
-def get_analysis_session(session_id: str) -> dict[str, object]:
+@router.get("/sessions/{session_id}", response_model=None)
+def get_analysis_session(session_id: str) -> Response:
     """Return one previously analyzed session and its downloadable stem URLs."""
 
     try:
@@ -497,36 +536,58 @@ def get_analysis_session(session_id: str) -> dict[str, object]:
     except FileNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
-    metadata["stem_urls"] = build_stem_urls(
-        session_id,
-        [str(stem_name) for stem_name in metadata.get("available_stems", [])],
+    return JSONResponse(
+        hydrate_session_payload(session_id, metadata),
+        headers={"Cache-Control": "no-store"},
     )
-    metadata["source_audio_url"] = build_source_url(session_id)
-    return metadata
 
 
-@router.get("/demo-session")
-def get_demo_session() -> dict[str, object]:
+@router.get("/demo-session", response_model=None)
+def get_demo_session() -> Response:
     """Return the built-in demo session for first-time visitors."""
 
     try:
-        if CONFIGURED_DEMO_SESSION_ID == DEFAULT_DEMO_SESSION_ID:
+        demo_session_id = (
+            DEFAULT_DEMO_SESSION_ID
+            if CONFIGURED_DEMO_SESSION_ID == DEFAULT_DEMO_SESSION_ID
+            else CONFIGURED_DEMO_SESSION_ID
+        )
+        if demo_session_id == DEFAULT_DEMO_SESSION_ID:
             ensure_default_demo_session()
-        metadata = load_analysis_metadata(CONFIGURED_DEMO_SESSION_ID)
+        metadata = load_analysis_metadata(demo_session_id)
     except FileNotFoundError as error:
         raise HTTPException(
             status_code=404,
             detail="The default demo session is not available on this server.",
         ) from error
 
-    metadata["session_id"] = CONFIGURED_DEMO_SESSION_ID
-    metadata["stem_urls"] = build_stem_urls(
-        CONFIGURED_DEMO_SESSION_ID,
-        [str(stem_name) for stem_name in metadata.get("available_stems", [])],
-    )
-    metadata["source_audio_url"] = build_source_url(CONFIGURED_DEMO_SESSION_ID)
+    metadata = hydrate_session_payload(demo_session_id, metadata, use_demo_urls=True)
     metadata["is_demo"] = True
-    return metadata
+    return JSONResponse(metadata, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/demo-session/source", response_model=None)
+def get_demo_source_audio() -> Response:
+    """Serve the original demo source audio through a stable demo URL."""
+
+    demo_session_id = (
+        DEFAULT_DEMO_SESSION_ID
+        if CONFIGURED_DEMO_SESSION_ID == DEFAULT_DEMO_SESSION_ID
+        else CONFIGURED_DEMO_SESSION_ID
+    )
+    return get_source_audio(demo_session_id)
+
+
+@router.get("/demo-session/stems/{stem_name}", response_model=None)
+def get_demo_stem_audio(stem_name: str) -> Response:
+    """Serve one demo stem through a stable demo URL."""
+
+    demo_session_id = (
+        DEFAULT_DEMO_SESSION_ID
+        if CONFIGURED_DEMO_SESSION_ID == DEFAULT_DEMO_SESSION_ID
+        else CONFIGURED_DEMO_SESSION_ID
+    )
+    return get_stem_audio(demo_session_id, stem_name)
 
 
 @router.get("/sessions/{session_id}/source", response_model=None)
@@ -546,7 +607,7 @@ def get_source_audio(session_id: str) -> Response:
         path=source_path,
         media_type=guess_media_type(source_path),
         filename=source_path.name,
-        headers={"Accept-Ranges": "bytes"},
+        headers={"Accept-Ranges": "bytes", "Cache-Control": "no-store"},
     )
 
 
@@ -574,7 +635,7 @@ def get_stem_audio(session_id: str, stem_name: str) -> Response:
         path=stem_path,
         media_type="audio/wav",
         filename=stem_path.name,
-        headers={"Accept-Ranges": "bytes"},
+        headers={"Accept-Ranges": "bytes", "Cache-Control": "no-store"},
     )
 
 

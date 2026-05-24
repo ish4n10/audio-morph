@@ -25,7 +25,7 @@ async function fetchAndDecodeAudioBuffer(
   stemName: string,
   sourceUrl: string,
 ) {
-  const response = await fetch(sourceUrl);
+  const response = await fetch(sourceUrl, { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`Could not load ${stemName} from ${sourceUrl}`);
   }
@@ -491,27 +491,34 @@ export async function createLiveStemEngine(stemUrls: Record<string, string>) {
     createImpulseResponse(context, DEFAULT_REVERB_DECAY),
   );
 
-  const stems: Record<string, StemChannel> = {};
-  let maxDuration = 0;
+  const stemEntries = await Promise.all(
+    entries.map(async ([stemName, relativeUrl]) => {
+      const url = new URL(relativeUrl, BACKEND_URL).toString();
+      const buffer = await fetchAndDecodeAudioBuffer(context, stemName, url);
+      const chain = createEffectChain(
+        context,
+        masterChain.input,
+        createImpulseResponse(context, DEFAULT_REVERB_DECAY),
+      );
 
-  for (const [stemName, relativeUrl] of entries) {
-    const url = new URL(relativeUrl, BACKEND_URL).toString();
-    const buffer = await fetchAndDecodeAudioBuffer(context, stemName, url);
-    const chain = createEffectChain(
-      context,
-      masterChain.input,
-      createImpulseResponse(context, DEFAULT_REVERB_DECAY),
-    );
+      return [
+        stemName,
+        {
+          name: stemName,
+          url,
+          buffer,
+          source: null,
+          chain,
+        } satisfies StemChannel,
+      ] as const;
+    }),
+  );
 
-    stems[stemName] = {
-      name: stemName,
-      url,
-      buffer,
-      source: null,
-      chain,
-    };
-    maxDuration = Math.max(maxDuration, buffer.duration);
-  }
+  const stems = Object.fromEntries(stemEntries) as Record<string, StemChannel>;
+  const maxDuration = stemEntries.reduce(
+    (currentMax, [, channel]) => Math.max(currentMax, channel.buffer.duration),
+    0,
+  );
 
   await context.suspend();
 
