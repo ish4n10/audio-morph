@@ -65,8 +65,9 @@ export type EffectChain = {
 
 export type StemChannel = {
   name: string;
-  audio: HTMLAudioElement;
-  source: MediaElementAudioSourceNode;
+  url: string;
+  buffer: AudioBuffer;
+  source: AudioBufferSourceNode | null;
   chain: EffectChain;
 };
 
@@ -75,7 +76,12 @@ export type LiveStemEngine = {
   masterGain: GainNode;
   masterChain: EffectChain;
   stems: Record<string, StemChannel>;
-  clock: HTMLAudioElement;
+  duration: number;
+  playbackState: "paused" | "playing";
+  pausedAt: number;
+  startedAtContextTime: number;
+  startedAtTrackTime: number;
+  visibilityPaused: boolean;
   dispose: () => void;
 };
 

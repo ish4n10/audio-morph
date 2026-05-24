@@ -29,7 +29,7 @@ export function HeroSection({
   onSongSelected,
 }: HeroSectionProps) {
   return (
-    <header className="rounded-[26px] border border-slate-200/70 bg-white/80 p-6 shadow-soft">
+    <header className="rounded-[26px] border border-[#eadcc6]/80 bg-[#fffdf8]/90 p-6 shadow-soft">
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <p className="text-sm font-medium uppercase tracking-[0.24em] text-lilac-500">
@@ -58,7 +58,7 @@ export function HeroSection({
               type="button"
               onClick={onExport}
               disabled={!hasSession || isAnalyzing || isExporting}
-              className="inline-flex items-center gap-3 rounded-2xl border border-lilac-200 bg-white px-5 py-4 text-base font-medium text-lilac-700 transition hover:bg-lilac-50 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-3 rounded-2xl border border-lilac-200 bg-[#fff8ef] px-5 py-4 text-base font-medium text-lilac-700 transition hover:bg-lilac-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <AudioLines className="h-5 w-5" />
               {isExporting ? "Exporting..." : "Export WAV"}
@@ -71,13 +71,13 @@ export function HeroSection({
               value={sourceLink}
               onChange={(event) => onSourceLinkChange(event.target.value)}
               placeholder="Paste a YouTube video or Spotify track link"
-              className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
+              className="min-w-0 flex-1 rounded-2xl border border-[#e6d7bf] bg-[#fffaf2] px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
             />
             <button
               type="button"
               onClick={onLoadLink}
               disabled={isAnalyzing}
-              className="inline-flex items-center justify-center rounded-2xl border border-slate-200 bg-white px-5 py-3 text-base font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center justify-center rounded-2xl border border-[#e6d7bf] bg-[#fff8ef] px-5 py-3 text-base font-medium text-slate-700 transition hover:bg-[#faf1e3] disabled:cursor-not-allowed disabled:opacity-50"
             >
               Load Link
             </button>

@@ -11,32 +11,18 @@ import type {
   StemChannel,
 } from "./types";
 
-export function waitForMediaReady(audio: HTMLAudioElement) {
-  return new Promise<void>((resolve, reject) => {
-    const onReady = () => {
-      cleanup();
-      resolve();
-    };
-    const onError = () => {
-      cleanup();
-      reject(new Error(`Could not load ${audio.currentSrc || audio.src}`));
-    };
-    const cleanup = () => {
-      audio.removeEventListener("canplay", onReady);
-      audio.removeEventListener("canplaythrough", onReady);
-      audio.removeEventListener("error", onError);
-    };
+async function fetchAndDecodeAudioBuffer(
+  context: AudioContext,
+  stemName: string,
+  sourceUrl: string,
+) {
+  const response = await fetch(sourceUrl);
+  if (!response.ok) {
+    throw new Error(`Could not load ${stemName} from ${sourceUrl}`);
+  }
 
-    if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
-      resolve();
-      return;
-    }
-
-    audio.addEventListener("canplay", onReady);
-    audio.addEventListener("canplaythrough", onReady);
-    audio.addEventListener("error", onError);
-    audio.load();
-  });
+  const arrayBuffer = await response.arrayBuffer();
+  return context.decodeAudioData(arrayBuffer.slice(0));
 }
 
 export function createImpulseResponse(
@@ -201,15 +187,62 @@ export function applySettingsToGraph(
   }
 }
 
-function clampSeekTime(audio: HTMLAudioElement, nextTime: number) {
-  if (Number.isFinite(audio.duration) && audio.duration > 0) {
-    return clamp(nextTime, 0, audio.duration);
+function stopStemSources(engine: LiveStemEngine) {
+  Object.values(engine.stems).forEach((channel) => {
+    if (!channel.source) {
+      return;
+    }
+
+    try {
+      channel.source.stop();
+    } catch {
+      // Ignore stale stop calls.
+    }
+
+    channel.source.disconnect();
+    channel.source = null;
+  });
+}
+
+function createStemSource(
+  context: AudioContext,
+  buffer: AudioBuffer,
+  destination: AudioNode,
+) {
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(destination);
+  return source;
+}
+
+function clampStemTime(engine: LiveStemEngine, nextTime: number) {
+  return clamp(nextTime, 0, Math.max(engine.duration, 0));
+}
+
+export function getStemEngineCurrentTime(engine: LiveStemEngine) {
+  if (engine.playbackState === "paused") {
+    return clampStemTime(engine, engine.pausedAt);
   }
-  return Math.max(0, nextTime);
+
+  return clampStemTime(
+    engine,
+    engine.startedAtTrackTime + (engine.context.currentTime - engine.startedAtContextTime),
+  );
+}
+
+export function isStemEnginePaused(engine: LiveStemEngine) {
+  return engine.playbackState === "paused";
+}
+
+export function hasStemEngineEnded(engine: LiveStemEngine) {
+  return getStemEngineCurrentTime(engine) >= Math.max(engine.duration - 0.05, 0);
 }
 
 export function seekAudioElement(audio: HTMLAudioElement, nextTime: number) {
-  const safeTime = clampSeekTime(audio, nextTime);
+  const safeTime =
+    Number.isFinite(audio.duration) && audio.duration > 0
+      ? clamp(nextTime, 0, audio.duration)
+      : Math.max(0, nextTime);
 
   const applySeek = () => {
     try {
@@ -247,7 +280,10 @@ export function seekAudioElement(audio: HTMLAudioElement, nextTime: number) {
 }
 
 export function waitForAudioSeek(audio: HTMLAudioElement, nextTime: number) {
-  const safeTime = clampSeekTime(audio, nextTime);
+  const safeTime =
+    Number.isFinite(audio.duration) && audio.duration > 0
+      ? clamp(nextTime, 0, audio.duration)
+      : Math.max(0, nextTime);
 
   return new Promise<void>((resolve) => {
     if (!audio.seeking && Math.abs(audio.currentTime - safeTime) <= 0.08) {
@@ -284,64 +320,52 @@ export function waitForAudioSeek(audio: HTMLAudioElement, nextTime: number) {
 }
 
 export function syncStemTimes(engine: LiveStemEngine, nextTime: number, force = false) {
-  Object.values(engine.stems).forEach((channel) => {
-    const safeTime = clampSeekTime(channel.audio, nextTime);
-    if (force || Math.abs(channel.audio.currentTime - safeTime) > 0.05) {
-      seekAudioElement(channel.audio, safeTime);
+  const safeTime = clampStemTime(engine, nextTime);
+  if (force || Math.abs(getStemEngineCurrentTime(engine) - safeTime) > 0.03) {
+    if (engine.playbackState === "playing") {
+      void playStemEngine(engine, safeTime);
+      return;
     }
-  });
+
+    engine.pausedAt = safeTime;
+  }
 }
 
 export function pauseStemEngine(engine: LiveStemEngine) {
-  Object.values(engine.stems).forEach((channel) => {
-    if (!channel.audio.paused) {
-      channel.audio.pause();
-    }
-  });
-}
-
-async function safePlayAudio(audio: HTMLAudioElement) {
-  try {
-    await audio.play();
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      return;
-    }
-    throw error;
+  engine.pausedAt = getStemEngineCurrentTime(engine);
+  engine.playbackState = "paused";
+  stopStemSources(engine);
+  if (engine.context.state === "running") {
+    void engine.context.suspend();
   }
 }
 
 export async function playStemEngine(engine: LiveStemEngine, nextTime: number) {
-  syncStemTimes(engine, nextTime);
+  const safeTime = clampStemTime(engine, nextTime);
+  stopStemSources(engine);
+
   if (engine.context.state === "suspended") {
     await engine.context.resume();
   }
 
-  await Promise.all(
-    Object.values(engine.stems).map((channel) => waitForAudioSeek(channel.audio, nextTime)),
-  );
-  await Promise.all(Object.values(engine.stems).map((channel) => safePlayAudio(channel.audio)));
-}
-
-export function resyncStemDrift(engine: LiveStemEngine, toleranceSeconds = 0.08) {
-  const clockTime = engine.clock.currentTime;
-  if (!Number.isFinite(clockTime) || clockTime <= 0) {
-    return false;
-  }
-
-  let corrected = false;
   Object.values(engine.stems).forEach((channel) => {
-    if (channel.audio === engine.clock) {
-      return;
-    }
-
-    if (Math.abs(channel.audio.currentTime - clockTime) > toleranceSeconds) {
-      seekAudioElement(channel.audio, clockTime);
-      corrected = true;
-    }
+    const source = createStemSource(engine.context, channel.buffer, channel.chain.input);
+    channel.source = source;
+    source.start(0, safeTime);
   });
 
-  return corrected;
+  engine.startedAtContextTime = engine.context.currentTime;
+  engine.startedAtTrackTime = safeTime;
+  engine.pausedAt = safeTime;
+  engine.playbackState = "playing";
+  engine.visibilityPaused = false;
+}
+
+export function resyncStemDrift(
+  _engine?: LiveStemEngine,
+  _toleranceSeconds = 0.08,
+) {
+  return false;
 }
 
 export async function createLiveStemEngine(stemUrls: Record<string, string>) {
@@ -350,7 +374,7 @@ export async function createLiveStemEngine(stemUrls: Record<string, string>) {
     throw new Error("The backend analysis did not return any playable stems.");
   }
 
-  const context = new AudioContext();
+  const context = new AudioContext({ latencyHint: "interactive" });
   const masterGain = context.createGain();
   masterGain.gain.value = 0.8;
   masterGain.connect(context.destination);
@@ -362,41 +386,43 @@ export async function createLiveStemEngine(stemUrls: Record<string, string>) {
   );
 
   const stems: Record<string, StemChannel> = {};
-  for (const [stemName, relativeUrl] of entries) {
-    const audio = new Audio(new URL(relativeUrl, BACKEND_URL).toString());
-    audio.crossOrigin = "anonymous";
-    audio.preload = "auto";
-    await waitForMediaReady(audio);
+  let maxDuration = 0;
 
-    const source = context.createMediaElementSource(audio);
+  for (const [stemName, relativeUrl] of entries) {
+    const url = new URL(relativeUrl, BACKEND_URL).toString();
+    const buffer = await fetchAndDecodeAudioBuffer(context, stemName, url);
     const chain = createEffectChain(
       context,
       masterChain.input,
       createImpulseResponse(context, DEFAULT_REVERB_DECAY),
     );
-    source.connect(chain.input);
 
     stems[stemName] = {
       name: stemName,
-      audio,
-      source,
+      url,
+      buffer,
+      source: null,
       chain,
     };
+    maxDuration = Math.max(maxDuration, buffer.duration);
   }
 
   await context.suspend();
-  const clock = stems[entries[0][0]].audio;
 
   return {
     context,
     masterGain,
     masterChain,
     stems,
-    clock,
+    duration: maxDuration,
+    playbackState: "paused",
+    pausedAt: 0,
+    startedAtContextTime: 0,
+    startedAtTrackTime: 0,
+    visibilityPaused: false,
     dispose() {
       pauseStemEngine(this);
       Object.values(this.stems).forEach((channel) => {
-        channel.source.disconnect();
         channel.chain.lfo.stop();
         channel.chain.lfo.disconnect();
         channel.chain.lfoDepth.disconnect();
@@ -408,7 +434,6 @@ export async function createLiveStemEngine(stemUrls: Record<string, string>) {
         channel.chain.wetGain.disconnect();
         channel.chain.panner.disconnect();
         channel.chain.outputGain.disconnect();
-        channel.audio.src = "";
       });
       this.masterChain.lfo.stop();
       this.masterChain.lfo.disconnect();

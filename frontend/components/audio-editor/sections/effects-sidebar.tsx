@@ -64,7 +64,7 @@ export function EffectsSidebar({
 }: EffectsSidebarProps) {
   return (
     <section className="space-y-6">
-      <section className="rounded-[26px] border border-slate-200/70 bg-white/80 p-6 shadow-soft">
+      <section className="rounded-[26px] border border-[#eadcc6]/80 bg-[#fffdf8]/90 p-6 shadow-soft">
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Bass Boost</p>
@@ -74,7 +74,7 @@ export function EffectsSidebar({
             <button
               type="button"
               onClick={onResetControls}
-              className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 px-4 py-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50"
+              className="inline-flex items-center gap-2 rounded-2xl border border-[#e6d7bf] px-4 py-3 text-sm font-medium text-slate-600 transition hover:bg-[#faf1e3]"
             >
               <RotateCcw className="h-4 w-4" />
               Reset Layer
@@ -97,7 +97,7 @@ export function EffectsSidebar({
               <span>{selectedStem.replace("_", " ")}</span>
             </div>
             <select
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
+              className="w-full rounded-2xl border border-[#e6d7bf] bg-[#fffaf2] px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
               value={selectedStem}
               onChange={(event) => onSelectedStemChange(event.target.value)}
               disabled={liveControlsDisabled}
@@ -144,7 +144,7 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-slate-200/70 bg-white/80 p-6 shadow-soft">
+      <section className="rounded-[26px] border border-[#eadcc6]/80 bg-[#fffdf8]/90 p-6 shadow-soft">
         <div className="flex items-center gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-2xl bg-lilac-50 text-lilac-700">
             <AudioLines className="h-6 w-6" />
@@ -209,7 +209,7 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-slate-200/70 bg-white/80 p-6 shadow-soft">
+      <section className="rounded-[26px] border border-[#eadcc6]/80 bg-[#fffdf8]/90 p-6 shadow-soft">
         <div className="flex items-center gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-2xl bg-lilac-50 text-lilac-700">
             <AudioLines className="h-6 w-6" />
@@ -258,7 +258,7 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-slate-200/70 bg-white/80 p-6 shadow-soft">
+      <section className="rounded-[26px] border border-[#eadcc6]/80 bg-[#fffdf8]/90 p-6 shadow-soft">
         <div className="flex items-center gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-2xl bg-lilac-50 text-lilac-700">
             <SlidersHorizontal className="h-6 w-6" />
@@ -307,7 +307,7 @@ export function EffectsSidebar({
           ))}
         </div>
 
-        <div className="mt-8 rounded-2xl bg-slate-50 px-4 py-4 text-sm leading-7 text-slate-600">
+        <div className="mt-8 rounded-2xl bg-[#f8efe1] px-4 py-4 text-sm leading-7 text-slate-600">
           {liveReady
             ? `You are editing ${selectedStem.replace("_", " ")}. Its settings stay saved while the track keeps playing.`
             : "Upload a track and wait for the editable layers to finish loading."}

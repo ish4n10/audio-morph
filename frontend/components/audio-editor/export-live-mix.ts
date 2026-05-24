@@ -22,27 +22,9 @@ async function fetchDecodedStemBuffers(
   }
 
   const loadPromise = (async () => {
-  const decodeContext = new AudioContext();
-
-  try {
-    const decodedEntries = await Promise.all(
-      Object.entries(engine.stems).map(async ([stemName, channel]) => {
-        const sourceUrl = channel.audio.currentSrc || channel.audio.src;
-        const response = await fetch(sourceUrl);
-        if (!response.ok) {
-          throw new Error(`Could not fetch the ${stemName} layer for export.`);
-        }
-
-        const arrayBuffer = await response.arrayBuffer();
-        const decoded = await decodeContext.decodeAudioData(arrayBuffer.slice(0));
-        return [stemName, decoded] as const;
-      }),
+    return Object.fromEntries(
+      Object.entries(engine.stems).map(([stemName, channel]) => [stemName, channel.buffer] as const),
     );
-
-    return Object.fromEntries(decodedEntries);
-  } finally {
-    void decodeContext.close();
-  }
   })();
 
   EXPORT_STEM_BUFFER_CACHE.set(engine, loadPromise);

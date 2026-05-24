@@ -7,6 +7,9 @@ import type {
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyAllLiveSettingsToEngine,
+  getStemEngineCurrentTime,
+  hasStemEngineEnded,
+  isStemEnginePaused,
   pauseStemEngine,
   playStemEngine,
   resyncStemDrift,
@@ -127,6 +130,35 @@ export function useAudioEditorController() {
       liveEngineRef.current.masterGain.gain.value = volume / 100;
     }
   }, [volume]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        return;
+      }
+
+      if (playbackMode === "original" && audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+        setIsPlaying(false);
+        setStatusText("Playback paused when the tab went into the background. Tap play to resume.");
+        return;
+      }
+
+      if (playbackMode === "live_stems" && liveEngineRef.current && !isStemEnginePaused(liveEngineRef.current)) {
+        liveEngineRef.current.visibilityPaused = true;
+        pauseStemEngine(liveEngineRef.current);
+        setIsPlaying(false);
+        setStatusText("Live Mix paused in the background to keep the layers stable. Tap play to resume.");
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handleVisibilityChange);
+    };
+  }, [playbackMode]);
 
   useEffect(() => {
     const visibleSettings: StemUiSettings = {
@@ -285,9 +317,10 @@ export function useAudioEditorController() {
         setPlaybackPosition(
           currentTimeRef,
           setCurrentTime,
-          liveEngineRef.current.clock.currentTime || 0,
+          getStemEngineCurrentTime(liveEngineRef.current),
         );
-        if (liveEngineRef.current.clock.ended) {
+        if (hasStemEngineEnded(liveEngineRef.current)) {
+          pauseStemEngine(liveEngineRef.current);
           setIsPlaying(false);
         }
       }
@@ -331,7 +364,7 @@ export function useAudioEditorController() {
       return;
     }
 
-    if (liveEngineRef.current.clock.paused) {
+    if (isStemEnginePaused(liveEngineRef.current)) {
       try {
         await playStemEngine(liveEngineRef.current, currentTimeRef.current);
         setIsPlaying(true);
@@ -378,13 +411,6 @@ export function useAudioEditorController() {
         const seekWaits: Promise<void>[] = [];
         if (audioRef.current) {
           seekWaits.push(waitForAudioSeek(audioRef.current, safeTime));
-        }
-        if (liveEngineRef.current) {
-          seekWaits.push(
-            ...Object.values(liveEngineRef.current.stems).map((channel) =>
-              waitForAudioSeek(channel.audio, safeTime),
-            ),
-          );
         }
         await Promise.all(seekWaits);
 
