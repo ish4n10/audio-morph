@@ -24,19 +24,19 @@ export const DEFAULT_REVERB_DECAY = 1.4;
 export const DEMO_PROJECT_CACHE_KEY = "audio-morph-demo-session";
 
 export const STEM_COLORS: Record<string, string> = {
-  full_mix: "rgba(100, 68, 248, 0.18)",
-  vocals: "rgba(255, 112, 147, 0.22)",
-  drums: "rgba(88, 156, 255, 0.22)",
-  bass: "rgba(52, 199, 120, 0.22)",
-  synth: "rgba(255, 179, 71, 0.24)",
-  other: "rgba(147, 112, 219, 0.22)",
+  full_mix: "rgba(15, 118, 110, 0.16)",
+  vocals: "rgba(11, 79, 74, 0.16)",
+  drums: "rgba(15, 118, 110, 0.22)",
+  bass: "rgba(11, 79, 74, 0.22)",
+  synth: "rgba(15, 118, 110, 0.12)",
+  other: "rgba(122, 113, 101, 0.18)",
 };
 
 export const STEM_BORDERS: Record<string, string> = {
-  full_mix: "#6444f8",
-  vocals: "#ff7093",
-  drums: "#589cff",
-  bass: "#34c778",
-  synth: "#ffb347",
-  other: "#9370db",
+  full_mix: "#0F766E",
+  vocals: "#0B4F4A",
+  drums: "#0F766E",
+  bass: "#0B4F4A",
+  synth: "#7A7165",
+  other: "#7A7165",
 };

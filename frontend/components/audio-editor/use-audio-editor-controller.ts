@@ -15,6 +15,7 @@ import {
   resyncStemDrift,
   seekAudioElement,
   setPlaybackPosition,
+  shouldApplyLiveSettings,
   syncStemTimes,
   waitForAudioSeek,
 } from "./live-audio";
@@ -48,6 +49,8 @@ export function useAudioEditorController() {
   const settingsApplyFrameRef = useRef<number | null>(null);
   const settingsPersistTimeoutRef = useRef<number | null>(null);
   const seekRequestIdRef = useRef(0);
+  const lastUiTickRef = useRef(0);
+  const lastAppliedLiveSettingsRef = useRef<Record<string, StemUiSettings> | null>(null);
 
   const [fileName, setFileName] = useState("Upload a track");
   const [sourceLink, setSourceLink] = useState("");
@@ -133,32 +136,31 @@ export function useAudioEditorController() {
 
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (!document.hidden) {
+      if (document.hidden) {
+        if (isPlaying) {
+          setStatusText(
+            "Playback is continuing in the background when your browser allows it. If this device suspends audio, tap play when you return.",
+          );
+        }
         return;
       }
 
-      if (playbackMode === "original" && audioRef.current && !audioRef.current.paused) {
-        audioRef.current.pause();
+      if (
+        playbackMode === "live_stems" &&
+        liveEngineRef.current &&
+        !isStemEnginePaused(liveEngineRef.current) &&
+        liveEngineRef.current.context.state === "suspended"
+      ) {
         setIsPlaying(false);
-        setStatusText("Playback paused when the tab went into the background. Tap play to resume.");
-        return;
-      }
-
-      if (playbackMode === "live_stems" && liveEngineRef.current && !isStemEnginePaused(liveEngineRef.current)) {
-        liveEngineRef.current.visibilityPaused = true;
-        pauseStemEngine(liveEngineRef.current);
-        setIsPlaying(false);
-        setStatusText("Live Mix paused in the background to keep the layers stable. Tap play to resume.");
+        setStatusText("This device paused Live Mix in the background. Tap play to resume.");
       }
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("pagehide", handleVisibilityChange);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("pagehide", handleVisibilityChange);
     };
-  }, [playbackMode]);
+  }, [isPlaying, playbackMode]);
 
   useEffect(() => {
     const visibleSettings: StemUiSettings = {
@@ -235,13 +237,21 @@ export function useAudioEditorController() {
   }, [projectCacheKey, stemSettingsByTarget]);
 
   useEffect(() => {
+    lastAppliedLiveSettingsRef.current = null;
+  }, [sessionId, liveReady]);
+
+  useEffect(() => {
     if (liveEngineRef.current) {
+      if (!shouldApplyLiveSettings(lastAppliedLiveSettingsRef.current, stemSettingsByTarget)) {
+        return;
+      }
       if (settingsApplyFrameRef.current !== null) {
         window.cancelAnimationFrame(settingsApplyFrameRef.current);
       }
       settingsApplyFrameRef.current = window.requestAnimationFrame(() => {
         if (liveEngineRef.current) {
           applyAllLiveSettingsToEngine(liveEngineRef.current, stemSettingsByTarget);
+          lastAppliedLiveSettingsRef.current = structuredClone(stemSettingsByTarget);
         }
         settingsApplyFrameRef.current = null;
       });
@@ -307,18 +317,26 @@ export function useAudioEditorController() {
         frameId = window.requestAnimationFrame(tick);
         return;
       }
+      const now = performance.now();
+      const shouldUpdateUi = now - lastUiTickRef.current >= 80;
       if (playbackMode === "original" && audioRef.current) {
-        setPlaybackPosition(currentTimeRef, setCurrentTime, audioRef.current.currentTime || 0);
+        if (shouldUpdateUi) {
+          lastUiTickRef.current = now;
+          setPlaybackPosition(currentTimeRef, setCurrentTime, audioRef.current.currentTime || 0);
+        }
         if (audioRef.current.ended) {
           setIsPlaying(false);
         }
       } else if (playbackMode === "live_stems" && liveEngineRef.current) {
         resyncStemDrift(liveEngineRef.current, 0.075);
-        setPlaybackPosition(
-          currentTimeRef,
-          setCurrentTime,
-          getStemEngineCurrentTime(liveEngineRef.current),
-        );
+        if (shouldUpdateUi) {
+          lastUiTickRef.current = now;
+          setPlaybackPosition(
+            currentTimeRef,
+            setCurrentTime,
+            getStemEngineCurrentTime(liveEngineRef.current),
+          );
+        }
         if (hasStemEngineEnded(liveEngineRef.current)) {
           pauseStemEngine(liveEngineRef.current);
           setIsPlaying(false);
@@ -380,6 +398,44 @@ export function useAudioEditorController() {
     pauseStemEngine(liveEngineRef.current);
     setIsPlaying(false);
   };
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
+      return;
+    }
+
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: fileName,
+      artist: "Audio Morph",
+      album: playbackMode === "live_stems" ? "Live Mix" : "Original Track",
+    });
+    navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+    navigator.mediaSession.setActionHandler("play", () => {
+      void togglePlayback();
+    });
+    navigator.mediaSession.setActionHandler("pause", () => {
+      void togglePlayback();
+    });
+    navigator.mediaSession.setActionHandler("seekbackward", (details) => {
+      onSeek(Math.max(0, currentTimeRef.current - (details.seekOffset ?? 10)));
+    });
+    navigator.mediaSession.setActionHandler("seekforward", (details) => {
+      onSeek(currentTimeRef.current + (details.seekOffset ?? 10));
+    });
+    navigator.mediaSession.setActionHandler("seekto", (details) => {
+      if (typeof details.seekTime === "number") {
+        onSeek(details.seekTime);
+      }
+    });
+
+    return () => {
+      navigator.mediaSession.setActionHandler("play", null);
+      navigator.mediaSession.setActionHandler("pause", null);
+      navigator.mediaSession.setActionHandler("seekbackward", null);
+      navigator.mediaSession.setActionHandler("seekforward", null);
+      navigator.mediaSession.setActionHandler("seekto", null);
+    };
+  }, [fileName, isPlaying, playbackMode]);
 
   const onSeek = (nextValue: number) => {
     void (async () => {
@@ -563,11 +619,14 @@ export function useAudioEditorController() {
 
   const startEqDrag = (index: number, event: ReactPointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
+    if (!event.currentTarget || !event.currentTarget.isConnected) {
+      return;
+    }
     eqDragIndexRef.current = index;
     event.currentTarget.setPointerCapture(event.pointerId);
     setEqGains((current) =>
       current.map((gain, i) =>
-        i === index ? pointerEventToEqGain(event, event.currentTarget) : gain,
+        i === index ? pointerEventToEqGain(event, event.currentTarget, gain) : gain,
       ),
     );
   };
@@ -578,7 +637,7 @@ export function useAudioEditorController() {
     }
     setEqGains((current) =>
       current.map((gain, i) =>
-        i === index ? pointerEventToEqGain(event, event.currentTarget) : gain,
+        i === index ? pointerEventToEqGain(event, event.currentTarget, gain) : gain,
       ),
     );
   };
@@ -588,7 +647,13 @@ export function useAudioEditorController() {
       return;
     }
     eqDragIndexRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (
+      event.currentTarget &&
+      event.currentTarget.isConnected &&
+      event.currentTarget.hasPointerCapture(event.pointerId)
+    ) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   };
 
   const originalAudioHandlers = createOriginalAudioHandlers({

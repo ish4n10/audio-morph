@@ -143,9 +143,17 @@ export function gainToPercent(gain: number) {
 
 export function pointerEventToEqGain(
   event: ReactPointerEvent<HTMLButtonElement>,
-  element: HTMLButtonElement,
+  element: HTMLButtonElement | null,
+  fallbackGain = 0,
 ) {
+  if (!element || !element.isConnected) {
+    return fallbackGain;
+  }
+
   const rect = element.getBoundingClientRect();
+  if (rect.height <= 0) {
+    return fallbackGain;
+  }
   const relativeY = clamp(event.clientY - rect.top, 0, rect.height);
   const progressFromBottom = 1 - relativeY / rect.height;
   const gain = progressFromBottom * 24 - 12;

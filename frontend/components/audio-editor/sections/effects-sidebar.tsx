@@ -64,17 +64,17 @@ export function EffectsSidebar({
 }: EffectsSidebarProps) {
   return (
     <section className="space-y-6">
-      <section className="rounded-[26px] border border-[#eadcc6]/80 bg-[#fffdf8]/90 p-6 shadow-soft">
+      <section className="rounded-[26px] border border-sand/80 bg-ivory/90 p-6 shadow-soft">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Bass Boost</p>
+            <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Bass Boost</p>
             <h3 className="mt-2 text-3xl font-semibold text-ink">Live Low Shelf</h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onResetControls}
-              className="inline-flex items-center gap-2 rounded-2xl border border-[#e6d7bf] px-4 py-3 text-sm font-medium text-slate-600 transition hover:bg-[#faf1e3]"
+              className="inline-flex items-center gap-2 rounded-2xl border border-sand px-4 py-3 text-sm font-medium text-muted transition hover:bg-cream"
             >
               <RotateCcw className="h-4 w-4" />
               Reset Layer
@@ -82,7 +82,7 @@ export function EffectsSidebar({
             <button
               type="button"
               onClick={onResetAllControls}
-              className="inline-flex items-center gap-2 rounded-2xl border border-red-200 px-4 py-3 text-sm font-medium text-red-600 transition hover:bg-red-50"
+              className="inline-flex items-center gap-2 rounded-2xl border border-sand px-4 py-3 text-sm font-medium text-lilac-800 transition hover:bg-mint"
             >
               <RotateCcw className="h-4 w-4" />
               Reset All
@@ -92,12 +92,12 @@ export function EffectsSidebar({
 
         <div className="mt-8 space-y-6">
           <div>
-            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
+            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-muted/80">
               <span>Edit Layer</span>
               <span>{selectedStem.replace("_", " ")}</span>
             </div>
             <select
-              className="w-full rounded-2xl border border-[#e6d7bf] bg-[#fffaf2] px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
+              className="w-full rounded-2xl border border-sand bg-cream px-4 py-3 text-base text-ink outline-none transition focus:border-lilac-500"
               value={selectedStem}
               onChange={(event) => onSelectedStemChange(event.target.value)}
               disabled={liveControlsDisabled}
@@ -111,7 +111,7 @@ export function EffectsSidebar({
           </div>
 
           <div>
-            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
+            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-muted/80">
               <span>Gain</span>
               <span>{bassGain > 0 ? `+${bassGain}` : bassGain} dB</span>
             </div>
@@ -127,7 +127,7 @@ export function EffectsSidebar({
           </div>
 
           <div>
-            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
+            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-muted/80">
               <span>Cutoff</span>
               <span>{bassCutoff} Hz</span>
             </div>
@@ -144,13 +144,13 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-[#eadcc6]/80 bg-[#fffdf8]/90 p-6 shadow-soft">
+      <section className="rounded-[26px] border border-sand/80 bg-ivory/90 p-6 shadow-soft">
         <div className="flex items-center gap-3">
-          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-lilac-50 text-lilac-700">
+          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-lilac-700">
             <AudioLines className="h-6 w-6" />
           </div>
           <div>
-            <p className="text-sm uppercase tracking-[0.2em] text-slate-400">8D Audio</p>
+            <p className="text-sm uppercase tracking-[0.2em] text-muted/80">8D Audio</p>
             <h3 className="mt-1 text-3xl font-semibold text-ink">Live Motion</h3>
           </div>
         </div>
@@ -173,7 +173,7 @@ export function EffectsSidebar({
           </div>
 
           <div>
-            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
+            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-muted/80">
               <span>Speed</span>
               <span>{eightDSpeed.toFixed(2)}x</span>
             </div>
@@ -189,7 +189,7 @@ export function EffectsSidebar({
           </div>
 
           <div>
-            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
+            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-muted/80">
               <span>Depth</span>
               <span>{eightDDepth}% side hold</span>
             </div>
@@ -202,27 +202,27 @@ export function EffectsSidebar({
               onChange={(event) => onEightDDepthChange(Number(event.target.value))}
               disabled={liveControlsDisabled}
             />
-            <p className="mt-3 text-sm leading-6 text-slate-500">
+            <p className="mt-3 text-sm leading-6 text-muted">
               Add left-right motion to the selected layer while the track continues to play.
             </p>
           </div>
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-[#eadcc6]/80 bg-[#fffdf8]/90 p-6 shadow-soft">
+      <section className="rounded-[26px] border border-sand/80 bg-ivory/90 p-6 shadow-soft">
         <div className="flex items-center gap-3">
-          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-lilac-50 text-lilac-700">
+          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-lilac-700">
             <AudioLines className="h-6 w-6" />
           </div>
           <div>
-            <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Reverb</p>
+            <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Reverb</p>
             <h3 className="mt-1 text-3xl font-semibold text-ink">Live Space</h3>
           </div>
         </div>
 
         <div className="mt-8 space-y-6">
           <div>
-            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
+            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-muted/80">
               <span>Amount</span>
               <span>{reverbMix}%</span>
             </div>
@@ -238,7 +238,7 @@ export function EffectsSidebar({
           </div>
 
           <div>
-            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-slate-400">
+            <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-muted/80">
               <span>Decay</span>
               <span>{reverbDecay.toFixed(1)}s</span>
             </div>
@@ -251,20 +251,20 @@ export function EffectsSidebar({
               onChange={(event) => onReverbDecayChange(Number(event.target.value))}
               disabled={liveControlsDisabled}
             />
-            <p className="mt-3 text-sm leading-6 text-slate-500">
+            <p className="mt-3 text-sm leading-6 text-muted">
               Add space and tail to the selected layer without interrupting playback.
             </p>
           </div>
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-[#eadcc6]/80 bg-[#fffdf8]/90 p-6 shadow-soft">
+      <section className="rounded-[26px] border border-sand/80 bg-ivory/90 p-6 shadow-soft">
         <div className="flex items-center gap-3">
-          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-lilac-50 text-lilac-700">
+          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-lilac-700">
             <SlidersHorizontal className="h-6 w-6" />
           </div>
           <div>
-            <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Equalizer</p>
+            <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Equalizer</p>
             <h3 className="mt-1 text-3xl font-semibold text-ink">Live 7-Band EQ</h3>
           </div>
         </div>
@@ -272,7 +272,7 @@ export function EffectsSidebar({
         <div className="mt-8 grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4 xl:grid-cols-7">
           {EQ_BANDS.map((band, index) => (
             <div key={band} className={styles.eqColumn}>
-              <span className={clsx(styles.eqValue, "text-base font-medium text-slate-600")}>
+              <span className={clsx(styles.eqValue, "text-base font-medium text-muted")}>
                 {eqGains[index] > 0 ? `+${eqGains[index]}` : eqGains[index]} dB
               </span>
               <button
@@ -298,7 +298,7 @@ export function EffectsSidebar({
               <span
                 className={clsx(
                   styles.eqBandLabel,
-                  "text-sm uppercase tracking-[0.14em] text-slate-400",
+                  "text-sm uppercase tracking-[0.14em] text-muted/80",
                 )}
               >
                 {band >= 1000 ? `${band / 1000}kHz` : `${band}Hz`}
@@ -307,7 +307,7 @@ export function EffectsSidebar({
           ))}
         </div>
 
-        <div className="mt-8 rounded-2xl bg-[#f8efe1] px-4 py-4 text-sm leading-7 text-slate-600">
+        <div className="mt-8 rounded-2xl bg-cream px-4 py-4 text-sm leading-7 text-muted">
           {liveReady
             ? `You are editing ${selectedStem.replace("_", " ")}. Its settings stay saved while the track keeps playing.`
             : "Upload a track and wait for the editable layers to finish loading."}

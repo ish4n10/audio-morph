@@ -8,8 +8,8 @@
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(circle at 14% 10%, rgba(123, 92, 255, 0.1), transparent 24%),
-    radial-gradient(circle at 92% 14%, rgba(92, 136, 255, 0.08), transparent 20%);
+    radial-gradient(circle at 14% 10%, rgba(15, 118, 110, 0.08), transparent 24%),
+    radial-gradient(circle at 92% 14%, rgba(11, 79, 74, 0.06), transparent 20%);
   pointer-events: none;
 }
 
@@ -33,7 +33,7 @@
 .waveBar {
   width: 100%;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(129, 105, 255, 0.18), rgba(129, 105, 255, 0.7));
+  background: linear-gradient(180deg, rgba(15, 118, 110, 0.18), rgba(15, 118, 110, 0.72));
 }
 
 .timelineRegion {
@@ -54,7 +54,7 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(35, 35, 52, 0.78);
+  color: rgba(31, 28, 23, 0.82);
 }
 
 .timelineLegend {
@@ -81,21 +81,21 @@
 }
 
 .curveAxis {
-  stroke: rgba(148, 163, 184, 0.28);
+  stroke: rgba(122, 113, 101, 0.28);
   stroke-width: 1.5;
 }
 
 .curveLine {
   fill: none;
-  stroke: #6444f8;
+  stroke: #0F766E;
   stroke-width: 4;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .curveDot {
-  fill: #7f5cff;
-  filter: drop-shadow(0 8px 18px rgba(100, 68, 248, 0.28));
+  fill: #0F766E;
+  filter: drop-shadow(0 8px 18px rgba(15, 118, 110, 0.24));
 }
 
 .curveTopLabel,
@@ -106,7 +106,7 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(100, 116, 139, 0.95);
+  color: rgba(122, 113, 101, 0.95);
 }
 
 .curveTopLabel {
@@ -155,7 +155,7 @@
   width: 6px;
   transform: translateX(-50%);
   border-radius: 999px;
-  background: rgba(100, 68, 248, 0.16);
+  background: rgba(15, 118, 110, 0.16);
 }
 
 .eqFill {
@@ -165,7 +165,7 @@
   width: 6px;
   transform: translateX(-50%);
   border-radius: 999px;
-  background: linear-gradient(180deg, #7f5cff 0%, #6444f8 100%);
+  background: linear-gradient(180deg, #0F766E 0%, #0B4F4A 100%);
 }
 
 .eqThumb {
@@ -174,10 +174,10 @@
   width: 20px;
   height: 20px;
   transform: translateX(-50%);
-  border: 3px solid #ffffff;
+  border: 3px solid #FFFCF7;
   border-radius: 999px;
-  background: #6444f8;
-  box-shadow: 0 8px 18px rgba(100, 68, 248, 0.32);
+  background: #0F766E;
+  box-shadow: 0 8px 18px rgba(15, 118, 110, 0.24);
   pointer-events: none;
 }
 

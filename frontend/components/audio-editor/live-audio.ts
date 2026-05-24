@@ -1,7 +1,13 @@
 "use client";
 
 import { BACKEND_URL, DEFAULT_REVERB_DECAY, EQ_BANDS } from "./constants";
-import { clamp, resolveStemTarget, toChainSettings } from "./settings";
+import {
+  areNumberArraysEqual,
+  clamp,
+  createDefaultStemUiSettings,
+  resolveStemTarget,
+  toChainSettings,
+} from "./settings";
 import type {
   AudioGraphContext,
   EffectChain,
@@ -10,6 +16,9 @@ import type {
   StemUiSettings,
   StemChannel,
 } from "./types";
+
+const IMPULSE_CACHE = new WeakMap<AudioGraphContext, Map<string, AudioBuffer>>();
+const LAST_CHAIN_SETTINGS = new WeakMap<EffectChain, string>();
 
 async function fetchAndDecodeAudioBuffer(
   context: AudioContext,
@@ -45,6 +54,40 @@ export function createImpulseResponse(
   }
 
   return impulse;
+}
+
+function getCachedImpulseResponse(
+  context: AudioGraphContext,
+  decaySeconds: number,
+  channels = 2,
+) {
+  let contextCache = IMPULSE_CACHE.get(context);
+  if (!contextCache) {
+    contextCache = new Map<string, AudioBuffer>();
+    IMPULSE_CACHE.set(context, contextCache);
+  }
+
+  const cacheKey = `${channels}:${context.sampleRate}:${decaySeconds.toFixed(2)}`;
+  const cached = contextCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const impulse = createImpulseResponse(context, decaySeconds, channels);
+  contextCache.set(cacheKey, impulse);
+  return impulse;
+}
+
+function createSettingsKey(settings: ReturnType<typeof toChainSettings>) {
+  return [
+    settings.bassGainDb,
+    settings.bassCutoffHz,
+    settings.reverbMix,
+    settings.reverbDecaySeconds,
+    settings.eightDSpeed,
+    settings.eightDDepth,
+    settings.eqGains.join(","),
+  ].join("|");
 }
 
 export function smoothParam(
@@ -142,12 +185,18 @@ export function applyChainSettings(
   chain: EffectChain,
   settings: ReturnType<typeof toChainSettings>,
 ) {
+  const settingsKey = createSettingsKey(settings);
+  if (LAST_CHAIN_SETTINGS.get(chain) === settingsKey) {
+    return;
+  }
+
+  LAST_CHAIN_SETTINGS.set(chain, settingsKey);
   smoothParam(chain.bass.gain, context, settings.bassGainDb);
   smoothParam(chain.bass.frequency, context, settings.bassCutoffHz);
   chain.eqFilters.forEach((filter, index) => {
     smoothParam(filter.gain, context, settings.eqGains[index] ?? 0);
   });
-  chain.convolver.buffer = createImpulseResponse(context, settings.reverbDecaySeconds);
+  chain.convolver.buffer = getCachedImpulseResponse(context, settings.reverbDecaySeconds);
   smoothParam(chain.dryGain.gain, context, Math.max(0, 1 - settings.reverbMix));
   smoothParam(chain.wetGain.gain, context, settings.reverbMix);
   smoothParam(chain.lfo.frequency, context, Math.max(0.05, settings.eightDSpeed));
@@ -160,13 +209,22 @@ export function applySettingsToGraph(
   stems: Record<string, StemChainHost>,
   settingsByStem: Record<string, StemUiSettings>,
 ) {
-  Object.values(stems).forEach((channel) => resetChain(context, channel.chain));
-  resetChain(context, masterChain);
+  const defaultStemSettings = createDefaultStemUiSettings();
+  const desiredStemSettings: Record<string, StemUiSettings> = Object.fromEntries(
+    Object.keys(stems).map((stemName) => [
+      stemName,
+      {
+        ...defaultStemSettings,
+        eqGains: [...defaultStemSettings.eqGains],
+      },
+    ]),
+  );
 
-  const masterSettings = settingsByStem.full_mix;
-  if (masterSettings) {
-    applyChainSettings(context, masterChain, toChainSettings(masterSettings));
-  }
+  applyChainSettings(
+    context,
+    masterChain,
+    toChainSettings(settingsByStem.full_mix ?? createDefaultStemUiSettings()),
+  );
 
   for (const [targetStem, settings] of Object.entries(settingsByStem)) {
     if (targetStem === "full_mix") {
@@ -178,13 +236,61 @@ export function applySettingsToGraph(
       continue;
     }
 
-    const channel = stems[resolvedTarget];
-    if (!channel) {
+    if (!stems[resolvedTarget]) {
       continue;
     }
 
-    applyChainSettings(context, channel.chain, toChainSettings(settings));
+    desiredStemSettings[resolvedTarget] = {
+      ...settings,
+      eqGains: Array.isArray(settings.eqGains)
+        ? [...settings.eqGains]
+        : [...defaultStemSettings.eqGains],
+    };
   }
+
+  Object.entries(stems).forEach(([stemName, channel]) => {
+    applyChainSettings(
+      context,
+      channel.chain,
+      toChainSettings(desiredStemSettings[stemName] ?? defaultStemSettings),
+    );
+  });
+}
+
+export function shouldApplyLiveSettings(
+  previous: Record<string, StemUiSettings> | null,
+  next: Record<string, StemUiSettings>,
+) {
+  if (!previous) {
+    return true;
+  }
+
+  const previousKeys = Object.keys(previous);
+  const nextKeys = Object.keys(next);
+  if (previousKeys.length !== nextKeys.length) {
+    return true;
+  }
+
+  for (const key of nextKeys) {
+    const previousSettings = previous[key];
+    const nextSettings = next[key];
+    if (!previousSettings || !nextSettings) {
+      return true;
+    }
+    if (
+      previousSettings.bassGain !== nextSettings.bassGain ||
+      previousSettings.bassCutoff !== nextSettings.bassCutoff ||
+      previousSettings.reverbMix !== nextSettings.reverbMix ||
+      previousSettings.reverbDecay !== nextSettings.reverbDecay ||
+      previousSettings.eightDSpeed !== nextSettings.eightDSpeed ||
+      previousSettings.eightDDepth !== nextSettings.eightDDepth ||
+      !areNumberArraysEqual(previousSettings.eqGains, nextSettings.eqGains)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function stopStemSources(engine: LiveStemEngine) {
@@ -374,7 +480,7 @@ export async function createLiveStemEngine(stemUrls: Record<string, string>) {
     throw new Error("The backend analysis did not return any playable stems.");
   }
 
-  const context = new AudioContext({ latencyHint: "interactive" });
+  const context = new AudioContext({ latencyHint: "playback" });
   const masterGain = context.createGain();
   masterGain.gain.value = 0.8;
   masterGain.connect(context.destination);

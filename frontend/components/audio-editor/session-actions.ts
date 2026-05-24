@@ -72,8 +72,13 @@ export async function uploadAndAnalyzeTrack(
   }
 
   const payload = (await response.json()) as AnalyzeUploadResponse;
-  const prepared = await prepareAnalyzedSession(payload, cacheKey, volume);
-  return { payload, prepared };
+  if (!payload.session_id) {
+    throw new Error("Track analysis finished, but no session id was returned.");
+  }
+
+  const hydratedPayload = await fetchAnalyzedSession(payload.session_id);
+  const prepared = await prepareAnalyzedSession(hydratedPayload, cacheKey, volume);
+  return { payload: hydratedPayload, prepared };
 }
 
 export async function downloadSourceLink(sourceLink: string) {
@@ -114,8 +119,25 @@ export async function analyzePreparedLinkSession(
   }
 
   const payload = (await response.json()) as AnalyzeUploadResponse;
-  const prepared = await prepareAnalyzedSession(payload, cacheKey, volume);
-  return { payload, prepared };
+  const hydratedPayload = await fetchAnalyzedSession(sessionId);
+  const prepared = await prepareAnalyzedSession(hydratedPayload, cacheKey, volume);
+  return { payload: hydratedPayload, prepared };
+}
+
+async function fetchAnalyzedSession(sessionId: string) {
+  const response = await fetch(`${BACKEND_URL}/api/v1/audio/sessions/${sessionId}`);
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as
+      | { error?: string; detail?: string }
+      | null;
+    throw new Error(
+      payload?.error ??
+        payload?.detail ??
+        "The track analysis finished, but the session could not be loaded.",
+    );
+  }
+
+  return (await response.json()) as AnalyzeUploadResponse;
 }
 
 export async function exportCurrentMix(params: {
