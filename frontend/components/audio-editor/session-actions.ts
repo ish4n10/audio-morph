@@ -127,42 +127,39 @@ export async function exportCurrentMix(params: {
   volume: number;
 }) {
   const baseName = params.fileName.replace(/\.[^/.]+$/, "") || "audio-morph-export";
-  let response: Response;
 
   if (params.liveReady && params.liveEngine) {
-    const wavBlob = await renderFrontendLiveMixBlob(
-      params.liveEngine,
-      params.stemSettingsByTarget,
-      params.volume,
-    );
-    const formData = new FormData();
-    formData.append("audio_file", wavBlob, `${baseName}.wav`);
-    formData.append("base_name", baseName);
-    response = await fetch(`${BACKEND_URL}/api/v1/audio/transcode-mp3`, {
-      method: "POST",
-      body: formData,
-    });
-  } else {
-    const formData = new FormData();
-    formData.append("session_id", params.sessionId);
-    formData.append("stem_settings", JSON.stringify(params.stemSettingsByTarget));
-    response = await fetch(`${BACKEND_URL}/api/v1/audio/export-mp3`, {
-      method: "POST",
-      body: formData,
-    });
+    return {
+      blob: await renderFrontendLiveMixBlob(
+        params.liveEngine,
+        params.stemSettingsByTarget,
+        params.volume,
+      ),
+      baseName,
+      exportFormat: "wav",
+      exportSource: "frontend-live-mix",
+    };
   }
+
+  const formData = new FormData();
+  formData.append("session_id", params.sessionId);
+  formData.append("stem_settings", JSON.stringify(params.stemSettingsByTarget));
+  const response = await fetch(`${BACKEND_URL}/api/v1/audio/export-wav`, {
+    method: "POST",
+    body: formData,
+  });
 
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as
       | { error?: string; detail?: string }
       | null;
-    throw new Error(payload?.detail ?? payload?.error ?? "MP3 export failed.");
+    throw new Error(payload?.detail ?? payload?.error ?? "WAV export failed.");
   }
 
   return {
     blob: await response.blob(),
     baseName,
-    exportFormat: response.headers.get("X-Export-Format") ?? "mp3",
+    exportFormat: response.headers.get("X-Export-Format") ?? "wav",
     exportSource: response.headers.get("X-Export-Source") ?? "backend-render",
   };
 }

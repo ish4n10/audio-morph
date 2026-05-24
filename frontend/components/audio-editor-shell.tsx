@@ -29,7 +29,7 @@ export function AudioEditorShell() {
               onSourceLinkChange={actions.setSourceLink}
               onLoadLink={actions.analyzeSourceLink}
               onTriggerUpload={actions.triggerUpload}
-              onExport={actions.exportMp3}
+              onExport={actions.exportWav}
               fileInputRef={refs.fileInputRef}
               onSongSelected={actions.onSongSelected}
             />
@@ -82,6 +82,7 @@ export function AudioEditorShell() {
             liveControlsDisabled={state.liveControlsDisabled}
             eightDCurve={state.eightDCurve}
             onResetControls={actions.resetControls}
+            onResetAllControls={actions.resetAllControls}
             onSelectedStemChange={actions.setSelectedStem}
             onBassGainChange={actions.setBassGain}
             onBassCutoffChange={actions.setBassCutoff}

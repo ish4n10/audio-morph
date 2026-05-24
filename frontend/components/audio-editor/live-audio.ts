@@ -293,7 +293,22 @@ export function syncStemTimes(engine: LiveStemEngine, nextTime: number, force = 
 }
 
 export function pauseStemEngine(engine: LiveStemEngine) {
-  Object.values(engine.stems).forEach((channel) => channel.audio.pause());
+  Object.values(engine.stems).forEach((channel) => {
+    if (!channel.audio.paused) {
+      channel.audio.pause();
+    }
+  });
+}
+
+async function safePlayAudio(audio: HTMLAudioElement) {
+  try {
+    await audio.play();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function playStemEngine(engine: LiveStemEngine, nextTime: number) {
@@ -305,7 +320,28 @@ export async function playStemEngine(engine: LiveStemEngine, nextTime: number) {
   await Promise.all(
     Object.values(engine.stems).map((channel) => waitForAudioSeek(channel.audio, nextTime)),
   );
-  await Promise.all(Object.values(engine.stems).map((channel) => channel.audio.play()));
+  await Promise.all(Object.values(engine.stems).map((channel) => safePlayAudio(channel.audio)));
+}
+
+export function resyncStemDrift(engine: LiveStemEngine, toleranceSeconds = 0.08) {
+  const clockTime = engine.clock.currentTime;
+  if (!Number.isFinite(clockTime) || clockTime <= 0) {
+    return false;
+  }
+
+  let corrected = false;
+  Object.values(engine.stems).forEach((channel) => {
+    if (channel.audio === engine.clock) {
+      return;
+    }
+
+    if (Math.abs(channel.audio.currentTime - clockTime) > toleranceSeconds) {
+      seekAudioElement(channel.audio, clockTime);
+      corrected = true;
+    }
+  });
+
+  return corrected;
 }
 
 export async function createLiveStemEngine(stemUrls: Record<string, string>) {

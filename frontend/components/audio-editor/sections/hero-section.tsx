@@ -61,7 +61,7 @@ export function HeroSection({
               className="inline-flex items-center gap-3 rounded-2xl border border-lilac-200 bg-white px-5 py-4 text-base font-medium text-lilac-700 transition hover:bg-lilac-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <AudioLines className="h-5 w-5" />
-              {isExporting ? "Exporting..." : "Export MP3"}
+              {isExporting ? "Exporting..." : "Export WAV"}
             </button>
           </div>
 

@@ -23,6 +23,7 @@ type EffectsSidebarProps = {
   liveControlsDisabled: boolean;
   eightDCurve: { path: string; markerPoint: { x: number; y: number } };
   onResetControls: () => void;
+  onResetAllControls: () => void;
   onSelectedStemChange: (value: string) => void;
   onBassGainChange: (value: number) => void;
   onBassCutoffChange: (value: number) => void;
@@ -49,6 +50,7 @@ export function EffectsSidebar({
   liveControlsDisabled,
   eightDCurve,
   onResetControls,
+  onResetAllControls,
   onSelectedStemChange,
   onBassGainChange,
   onBassCutoffChange,
@@ -63,19 +65,29 @@ export function EffectsSidebar({
   return (
     <section className="space-y-6">
       <section className="rounded-[26px] border border-slate-200/70 bg-white/80 p-6 shadow-soft">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-sm uppercase tracking-[0.2em] text-slate-400">Bass Boost</p>
             <h3 className="mt-2 text-3xl font-semibold text-ink">Live Low Shelf</h3>
           </div>
-          <button
-            type="button"
-            onClick={onResetControls}
-            className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 px-4 py-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50"
-          >
-            <RotateCcw className="h-4 w-4" />
-            Reset
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onResetControls}
+              className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 px-4 py-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50"
+            >
+              <RotateCcw className="h-4 w-4" />
+              Reset Layer
+            </button>
+            <button
+              type="button"
+              onClick={onResetAllControls}
+              className="inline-flex items-center gap-2 rounded-2xl border border-red-200 px-4 py-3 text-sm font-medium text-red-600 transition hover:bg-red-50"
+            >
+              <RotateCcw className="h-4 w-4" />
+              Reset All
+            </button>
+          </div>
         </div>
 
         <div className="mt-8 space-y-6">

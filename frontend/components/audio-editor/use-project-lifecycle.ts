@@ -107,7 +107,7 @@ export function useProjectLifecycle(params: LifecycleParams) {
     return () => {
       cancelled = true;
     };
-  }, [params]);
+  }, []);
 
   const triggerUpload = () => params.fileInputRef.current?.click();
 
@@ -230,7 +230,7 @@ export function useProjectLifecycle(params: LifecycleParams) {
     }
   };
 
-  const exportMp3 = async () => {
+  const exportWav = async () => {
     if (!params.sessionId) {
       params.setProcessingError(
         "Upload a track and wait for the layers to finish loading first.",
@@ -240,7 +240,7 @@ export function useProjectLifecycle(params: LifecycleParams) {
 
     params.setIsExporting(true);
     params.setProcessingError(null);
-    params.setStatusText("Preparing your MP3 export...");
+    params.setStatusText("Preparing your WAV export...");
 
     try {
       if (params.liveReady && params.liveEngineRef.current) {
@@ -266,19 +266,15 @@ export function useProjectLifecycle(params: LifecycleParams) {
       URL.revokeObjectURL(downloadUrl);
 
       params.setStatusText(
-        exportFormat === "mp3"
-          ? exportSource === "frontend-live-mix"
-            ? "Your current live mix was exported as MP3."
-            : "Your MP3 export is ready."
-          : exportSource === "frontend-live-mix"
-            ? "ffmpeg was not available, so the current live mix was exported as WAV."
-            : "ffmpeg was not available, so the track was exported as WAV.",
+        exportSource === "frontend-live-mix"
+          ? "Your current live mix was exported as WAV."
+          : "Your WAV export is ready.",
       );
     } catch (error) {
       params.setProcessingError(
-        error instanceof Error ? error.message : "Unexpected MP3 export error.",
+        error instanceof Error ? error.message : "Unexpected WAV export error.",
       );
-      params.setStatusText("Could not export MP3.");
+      params.setStatusText("Could not export WAV.");
     } finally {
       params.setIsExporting(false);
     }
@@ -288,6 +284,6 @@ export function useProjectLifecycle(params: LifecycleParams) {
     triggerUpload,
     onSongSelected,
     analyzeSourceLink,
-    exportMp3,
+    exportWav,
   };
 }

@@ -8,9 +8,20 @@ import {
 } from "./live-audio";
 import type { LiveStemEngine, StemChainHost, StemUiSettings } from "./types";
 
+const EXPORT_STEM_BUFFER_CACHE = new WeakMap<
+  LiveStemEngine,
+  Promise<Record<string, AudioBuffer>>
+>();
+
 async function fetchDecodedStemBuffers(
   engine: LiveStemEngine,
 ): Promise<Record<string, AudioBuffer>> {
+  const cached = EXPORT_STEM_BUFFER_CACHE.get(engine);
+  if (cached) {
+    return cached;
+  }
+
+  const loadPromise = (async () => {
   const decodeContext = new AudioContext();
 
   try {
@@ -32,6 +43,10 @@ async function fetchDecodedStemBuffers(
   } finally {
     void decodeContext.close();
   }
+  })();
+
+  EXPORT_STEM_BUFFER_CACHE.set(engine, loadPromise);
+  return loadPromise;
 }
 
 function audioBufferToWavBlob(buffer: AudioBuffer): Blob {

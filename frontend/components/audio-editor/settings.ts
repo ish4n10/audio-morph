@@ -75,6 +75,17 @@ export function normalizeStemSettings(
   return normalized;
 }
 
+export function createDefaultStemSettingsMap(options: StemOption[]) {
+  const normalized: Record<string, StemUiSettings> = {};
+  for (const option of options) {
+    normalized[option.value] = createDefaultStemUiSettings();
+  }
+  if (!normalized.full_mix) {
+    normalized.full_mix = createDefaultStemUiSettings();
+  }
+  return normalized;
+}
+
 export function formatTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) {
     return "00:00";
@@ -160,6 +171,32 @@ export function applyUiSettings(
   controls.setReverbDecay(settings.reverbDecay);
   controls.setEightDSpeed(settings.eightDSpeed);
   controls.setEightDDepth(settings.eightDDepth);
+}
+
+export function areNumberArraysEqual(left: number[], right: number[]) {
+  if (left.length !== right.length) {
+    return false;
+  }
+
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function areStemUiSettingsEqual(left: StemUiSettings, right: StemUiSettings) {
+  return (
+    left.bassGain === right.bassGain &&
+    left.bassCutoff === right.bassCutoff &&
+    areNumberArraysEqual(left.eqGains, right.eqGains) &&
+    left.reverbMix === right.reverbMix &&
+    left.reverbDecay === right.reverbDecay &&
+    left.eightDSpeed === right.eightDSpeed &&
+    left.eightDDepth === right.eightDDepth
+  );
 }
 
 export function resolveStemTarget(targetStem: string): string | null {

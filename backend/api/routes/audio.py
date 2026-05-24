@@ -108,13 +108,15 @@ def enforce_directory_limit(
         total_size -= entry_size
 
 
-def enforce_temp_storage_limits() -> None:
+def enforce_temp_storage_limits(protected_session_ids: set[str] | None = None) -> None:
     """Keep render and session temp storage under the configured limit."""
 
     enforce_directory_limit(PREVIEW_RENDERS, DEFAULT_TEMP_DIR_LIMIT_BYTES)
     protected_sessions = set(PROTECTED_DEMO_SESSION_IDS)
     if CONFIGURED_DEMO_SESSION_ID:
         protected_sessions.add(CONFIGURED_DEMO_SESSION_ID)
+    if protected_session_ids:
+        protected_sessions.update(protected_session_ids)
     enforce_directory_limit(
         PREVIEW_SESSIONS,
         DEFAULT_TEMP_DIR_LIMIT_BYTES,
@@ -388,7 +390,7 @@ async def analyze_upload(
             [str(stem_name) for stem_name in metadata.get("available_stems", [])],
         )
         metadata["source_audio_url"] = build_source_url(str(metadata["session_id"]))
-        enforce_temp_storage_limits()
+        enforce_temp_storage_limits({str(metadata["session_id"])})
         return metadata
     except Exception as error:  # pragma: no cover - local analysis path
         return JSONResponse({"error": str(error)}, status_code=500)
@@ -419,7 +421,7 @@ async def analyze_link(
         )
         metadata["source_audio_url"] = build_source_url(str(metadata["session_id"]))
         metadata["source_url"] = source_url
-        enforce_temp_storage_limits()
+        enforce_temp_storage_limits({str(metadata["session_id"])})
         return metadata
     except Exception as error:  # pragma: no cover - local analysis path
         return JSONResponse({"error": str(error)}, status_code=500)
@@ -446,7 +448,7 @@ async def download_link(
         }
         write_analysis_metadata(session_dir, metadata)
         metadata["source_audio_url"] = build_source_url(session_id)
-        enforce_temp_storage_limits()
+        enforce_temp_storage_limits({session_id})
         return metadata
     except Exception as error:  # pragma: no cover - local download path
         return JSONResponse({"error": str(error)}, status_code=500)
@@ -480,7 +482,7 @@ async def analyze_existing_session(
             [str(stem_name) for stem_name in analyzed_metadata.get("available_stems", [])],
         )
         analyzed_metadata["source_audio_url"] = build_source_url(str(analyzed_metadata["session_id"]))
-        enforce_temp_storage_limits()
+        enforce_temp_storage_limits({str(analyzed_metadata["session_id"])})
         return analyzed_metadata
     except Exception as error:  # pragma: no cover - local analysis path
         return JSONResponse({"error": str(error)}, status_code=500)
@@ -722,6 +724,38 @@ async def export_audio_mp3(
             status_code=500,
             detail=error.stderr.strip() or "ffmpeg failed during MP3 export.",
         ) from error
+    except Exception as error:  # pragma: no cover - local export path
+        return JSONResponse({"error": str(error)}, status_code=500)
+
+
+@router.post("/export-wav", response_model=None)
+async def export_audio_wav(
+    session_id: str = Form(...),
+    stem_settings: str = Form(...),
+) -> Response:
+    """Render the current mix and return it directly as WAV."""
+
+    try:
+        ensure_preview_dirs()
+        stems, sample_rate = load_session_stems(session_id)
+        parsed_stem_settings = parse_stem_settings(stem_settings)
+        token = uuid4().hex
+        wav_path = PREVIEW_RENDERS / f"{token}-{session_id}-export.wav"
+
+        rendered_audio = render_stem_settings_mix(stems, sample_rate, parsed_stem_settings)
+        save_audio(wav_path, rendered_audio, sample_rate)
+        enforce_temp_storage_limits()
+        return FileResponse(
+            path=wav_path,
+            media_type="audio/wav",
+            filename=wav_path.name,
+            headers={
+                "X-Export-Format": "wav",
+                "X-Export-Source": "backend-render",
+            },
+        )
+    except HTTPException:
+        raise
     except Exception as error:  # pragma: no cover - local export path
         return JSONResponse({"error": str(error)}, status_code=500)
 

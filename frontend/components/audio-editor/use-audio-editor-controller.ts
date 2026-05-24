@@ -9,6 +9,7 @@ import {
   applyAllLiveSettingsToEngine,
   pauseStemEngine,
   playStemEngine,
+  resyncStemDrift,
   seekAudioElement,
   setPlaybackPosition,
   syncStemTimes,
@@ -17,7 +18,9 @@ import {
 import { createOriginalAudioHandlers } from "./original-audio-handlers";
 import {
   applyUiSettings,
+  areStemUiSettingsEqual,
   clamp,
+  createDefaultStemSettingsMap,
   createDefaultStemUiSettings,
   createEightDCurve,
   createWaveformBars,
@@ -39,6 +42,9 @@ export function useAudioEditorController() {
   const demoBootstrappedRef = useRef(false);
   const userProjectStartedRef = useRef(false);
   const eqDragIndexRef = useRef<number | null>(null);
+  const settingsApplyFrameRef = useRef<number | null>(null);
+  const settingsPersistTimeoutRef = useRef<number | null>(null);
+  const seekRequestIdRef = useRef(0);
 
   const [fileName, setFileName] = useState("Upload a track");
   const [sourceLink, setSourceLink] = useState("");
@@ -79,6 +85,8 @@ export function useAudioEditorController() {
   const eightDCurve = useMemo(() => createEightDCurve(eightDSpeed, eightDDepth), [eightDSpeed, eightDDepth]);
   const selectedTimelineFilter = timelineFilters.find((region) => region.id === selectedTimelineId) ?? null;
   const liveControlsDisabled = isAnalyzing || !liveReady;
+  const selectedStemSettings =
+    stemSettingsByTarget[selectedStem] ?? createDefaultStemUiSettings();
 
   useEffect(() => {
     setIsOriginalReady(false);
@@ -100,6 +108,12 @@ export function useAudioEditorController() {
       if (scrubReleaseTimeoutRef.current !== null) {
         window.clearTimeout(scrubReleaseTimeoutRef.current);
       }
+      if (settingsApplyFrameRef.current !== null) {
+        window.cancelAnimationFrame(settingsApplyFrameRef.current);
+      }
+      if (settingsPersistTimeoutRef.current !== null) {
+        window.clearTimeout(settingsPersistTimeoutRef.current);
+      }
       liveEngineRef.current?.dispose();
       liveEngineRef.current = null;
     };
@@ -115,9 +129,20 @@ export function useAudioEditorController() {
   }, [volume]);
 
   useEffect(() => {
-    const currentSettings = stemSettingsByTarget[selectedStem] ?? createDefaultStemUiSettings();
+    const visibleSettings: StemUiSettings = {
+      bassGain,
+      bassCutoff,
+      eqGains,
+      reverbMix,
+      reverbDecay,
+      eightDSpeed,
+      eightDDepth,
+    };
+    if (areStemUiSettingsEqual(visibleSettings, selectedStemSettings)) {
+      return;
+    }
     isLoadingProfileRef.current = true;
-    applyUiSettings(currentSettings, {
+    applyUiSettings(selectedStemSettings, {
       setBassGain,
       setBassCutoff,
       setEqGains,
@@ -129,24 +154,31 @@ export function useAudioEditorController() {
     queueMicrotask(() => {
       isLoadingProfileRef.current = false;
     });
-  }, [selectedStem, stemSettingsByTarget]);
+  }, [selectedStem, selectedStemSettings]);
 
   useEffect(() => {
     if (isLoadingProfileRef.current) {
       return;
     }
-    setStemSettingsByTarget((current) => ({
-      ...current,
-      [selectedStem]: {
-        bassGain,
-        bassCutoff,
-        eqGains: [...eqGains],
-        reverbMix,
-        reverbDecay,
-        eightDSpeed,
-        eightDDepth,
-      },
-    }));
+    const nextSettings: StemUiSettings = {
+      bassGain,
+      bassCutoff,
+      eqGains: [...eqGains],
+      reverbMix,
+      reverbDecay,
+      eightDSpeed,
+      eightDDepth,
+    };
+    setStemSettingsByTarget((current) => {
+      const currentSettings = current[selectedStem] ?? createDefaultStemUiSettings();
+      if (areStemUiSettingsEqual(currentSettings, nextSettings)) {
+        return current;
+      }
+      return {
+        ...current,
+        [selectedStem]: nextSettings,
+      };
+    });
   }, [
     bassGain,
     bassCutoff,
@@ -160,13 +192,27 @@ export function useAudioEditorController() {
 
   useEffect(() => {
     if (projectCacheKey && typeof window !== "undefined") {
-      window.localStorage.setItem(projectCacheKey, JSON.stringify(stemSettingsByTarget));
+      if (settingsPersistTimeoutRef.current !== null) {
+        window.clearTimeout(settingsPersistTimeoutRef.current);
+      }
+      settingsPersistTimeoutRef.current = window.setTimeout(() => {
+        window.localStorage.setItem(projectCacheKey, JSON.stringify(stemSettingsByTarget));
+        settingsPersistTimeoutRef.current = null;
+      }, 180);
     }
   }, [projectCacheKey, stemSettingsByTarget]);
 
   useEffect(() => {
     if (liveEngineRef.current) {
-      applyAllLiveSettingsToEngine(liveEngineRef.current, stemSettingsByTarget);
+      if (settingsApplyFrameRef.current !== null) {
+        window.cancelAnimationFrame(settingsApplyFrameRef.current);
+      }
+      settingsApplyFrameRef.current = window.requestAnimationFrame(() => {
+        if (liveEngineRef.current) {
+          applyAllLiveSettingsToEngine(liveEngineRef.current, stemSettingsByTarget);
+        }
+        settingsApplyFrameRef.current = null;
+      });
     }
   }, [stemSettingsByTarget]);
 
@@ -235,6 +281,7 @@ export function useAudioEditorController() {
           setIsPlaying(false);
         }
       } else if (playbackMode === "live_stems" && liveEngineRef.current) {
+        resyncStemDrift(liveEngineRef.current, 0.075);
         setPlaybackPosition(
           currentTimeRef,
           setCurrentTime,
@@ -302,22 +349,77 @@ export function useAudioEditorController() {
   };
 
   const onSeek = (nextValue: number) => {
-    const safeTime = Math.max(0, nextValue);
-    isScrubbingRef.current = true;
-    if (scrubReleaseTimeoutRef.current !== null) {
-      window.clearTimeout(scrubReleaseTimeoutRef.current);
-    }
-    setPlaybackPosition(currentTimeRef, setCurrentTime, safeTime);
-    if (audioRef.current) {
-      seekAudioElement(audioRef.current, safeTime);
-    }
-    if (liveEngineRef.current) {
-      syncStemTimes(liveEngineRef.current, safeTime, true);
-    }
-    scrubReleaseTimeoutRef.current = window.setTimeout(() => {
-      isScrubbingRef.current = false;
-      scrubReleaseTimeoutRef.current = null;
-    }, 180);
+    void (async () => {
+      const requestId = ++seekRequestIdRef.current;
+      const safeTime = Math.max(0, nextValue);
+      const shouldResume = isPlaying;
+      const activeMode = playbackMode;
+
+      if (activeMode === "original" && audioRef.current && shouldResume) {
+        audioRef.current.pause();
+      }
+      if (activeMode === "live_stems" && liveEngineRef.current && shouldResume) {
+        pauseStemEngine(liveEngineRef.current);
+      }
+
+      isScrubbingRef.current = true;
+      if (scrubReleaseTimeoutRef.current !== null) {
+        window.clearTimeout(scrubReleaseTimeoutRef.current);
+      }
+      setPlaybackPosition(currentTimeRef, setCurrentTime, safeTime);
+      if (audioRef.current) {
+        seekAudioElement(audioRef.current, safeTime);
+      }
+      if (liveEngineRef.current) {
+        syncStemTimes(liveEngineRef.current, safeTime, true);
+      }
+
+      try {
+        const seekWaits: Promise<void>[] = [];
+        if (audioRef.current) {
+          seekWaits.push(waitForAudioSeek(audioRef.current, safeTime));
+        }
+        if (liveEngineRef.current) {
+          seekWaits.push(
+            ...Object.values(liveEngineRef.current.stems).map((channel) =>
+              waitForAudioSeek(channel.audio, safeTime),
+            ),
+          );
+        }
+        await Promise.all(seekWaits);
+
+        if (seekRequestIdRef.current !== requestId || !shouldResume) {
+          return;
+        }
+
+        if (activeMode === "original" && audioRef.current) {
+          try {
+            await audioRef.current.play();
+            setIsPlaying(true);
+          } catch (error) {
+            if (!(error instanceof DOMException && error.name === "AbortError")) {
+              throw error;
+            }
+          }
+        }
+
+        if (activeMode === "live_stems" && liveEngineRef.current) {
+          await playStemEngine(liveEngineRef.current, safeTime);
+          setIsPlaying(true);
+        }
+      } catch (error) {
+        setProcessingError(
+          error instanceof Error ? error.message : "The player could not seek cleanly.",
+        );
+      } finally {
+        if (seekRequestIdRef.current === requestId) {
+          scrubReleaseTimeoutRef.current = window.setTimeout(() => {
+            isScrubbingRef.current = false;
+            scrubReleaseTimeoutRef.current = null;
+          }, 180);
+        }
+      }
+    })();
   };
 
   const onWaveformSeek = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -345,6 +447,20 @@ export function useAudioEditorController() {
       liveReady
         ? `${selectedStem.replace("_", " ")} was reset. The rest of your layer settings are still active.`
         : "Controls reset. Upload a track and wait for the layers to be prepared.",
+    );
+  };
+
+  const resetAllControls = () => {
+    setStemSettingsByTarget(createDefaultStemSettingsMap(stemOptions));
+    setTimelineStart(0);
+    setTimelineEnd(Math.min(duration || 12, 12));
+    setTimelineFilters([]);
+    setSelectedTimelineId(null);
+    setProcessingError(null);
+    setStatusText(
+      liveReady
+        ? "All layer settings were reset back to default."
+        : "All controls were reset.",
     );
   };
 
@@ -520,8 +636,9 @@ export function useAudioEditorController() {
       loadTimelineFilter,
       removeTimelineFilter,
       switchPlaybackMode,
-      exportMp3: projectLifecycle.exportMp3,
+      exportWav: projectLifecycle.exportWav,
       resetControls,
+      resetAllControls,
       startEqDrag,
       moveEqDrag,
       endEqDrag,
