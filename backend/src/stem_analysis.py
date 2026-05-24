@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 from threading import Lock
+import time
 from typing import Any
 from uuid import uuid4
 
@@ -19,6 +20,7 @@ DEFAULT_DEMO_SOURCE_SESSION_ID = "9381283c93974896908a6f0fdaa01b5e"
 DEFAULT_DEMO_SESSION_ID = "default"
 MODEL_CACHE: dict[str, Any] = {}
 MODEL_CACHE_LOCK = Lock()
+DEMO_SESSION_LOCK = Lock()
 STEM_OPTIONS = [
     {"value": "full_mix", "label": "Full Mix"},
     {"value": "vocals", "label": "Vocals"},
@@ -27,6 +29,14 @@ STEM_OPTIONS = [
     {"value": "synth", "label": "Synth (approx)"},
     {"value": "other", "label": "Other"},
 ]
+
+
+def write_json_atomic(path: Path, payload: dict[str, object]) -> None:
+    """Write JSON atomically so readers never see a partial file."""
+
+    temp_path = path.with_suffix(f"{path.suffix}.tmp")
+    temp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    temp_path.replace(path)
 
 
 def create_analysis_session(file_name: str) -> tuple[str, Path, Path]:
@@ -51,8 +61,8 @@ def resolve_session_dir(session_id: str) -> Path:
 def ensure_default_demo_session() -> Path:
     """Ensure the stable `default` demo session folder exists."""
 
-    demo_dir = SESSIONS_ROOT / DEFAULT_DEMO_SESSION_ID
-    if not demo_dir.exists():
+    with DEMO_SESSION_LOCK:
+        demo_dir = SESSIONS_ROOT / DEFAULT_DEMO_SESSION_ID
         source_dir = DEMO_LIBRARY_ROOT / DEFAULT_DEMO_SESSION_ID
         if not source_dir.exists():
             source_dir = SESSIONS_ROOT / DEFAULT_DEMO_SOURCE_SESSION_ID
@@ -62,17 +72,25 @@ def ensure_default_demo_session() -> Path:
                 f"or legacy session `{DEFAULT_DEMO_SOURCE_SESSION_ID}`."
             )
 
-        demo_dir.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(source_dir, demo_dir)
+        metadata_path = demo_dir / "analysis.json"
+        if not demo_dir.exists() or not metadata_path.exists():
+            temp_demo_dir = demo_dir.with_name(f"{DEFAULT_DEMO_SESSION_ID}.tmp")
+            if temp_demo_dir.exists():
+                shutil.rmtree(temp_demo_dir, ignore_errors=True)
 
-    metadata_path = demo_dir / "analysis.json"
-    if metadata_path.exists():
+            demo_dir.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source_dir, temp_demo_dir)
+            if demo_dir.exists():
+                shutil.rmtree(demo_dir, ignore_errors=True)
+            temp_demo_dir.replace(demo_dir)
+            metadata_path = demo_dir / "analysis.json"
+
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         source_name = str(metadata.get("source_name", "demo-track.wav"))
         metadata["session_id"] = DEFAULT_DEMO_SESSION_ID
         metadata["source_path"] = str(demo_dir / source_name)
-        metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-    return demo_dir
+        write_json_atomic(metadata_path, metadata)
+        return demo_dir
 
 
 def safe_name(name: str) -> str:
@@ -115,20 +133,14 @@ def analyze_uploaded_audio(
             "synth": "Synth is approximated from Demucs `other` because the model has no dedicated synth stem."
         },
     }
-    metadata_path.write_text(
-        json.dumps(metadata, indent=2),
-        encoding="utf-8",
-    )
+    write_json_atomic(metadata_path, metadata)
     return metadata
 
 
 def write_analysis_metadata(session_dir: Path, metadata: dict[str, object]) -> None:
     """Persist partial or complete session metadata."""
 
-    (session_dir / "analysis.json").write_text(
-        json.dumps(metadata, indent=2),
-        encoding="utf-8",
-    )
+    write_json_atomic(session_dir / "analysis.json", metadata)
 
 
 def load_analysis_metadata(session_id: str) -> dict[str, object]:
@@ -137,7 +149,18 @@ def load_analysis_metadata(session_id: str) -> dict[str, object]:
     metadata_path = resolve_session_dir(session_id) / "analysis.json"
     if not metadata_path.exists():
         raise FileNotFoundError(f"Analysis session not found: {session_id}")
-    return json.loads(metadata_path.read_text(encoding="utf-8"))
+
+    for attempt in range(3):
+        try:
+            return json.loads(metadata_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            if session_id == DEFAULT_DEMO_SESSION_ID:
+                ensure_default_demo_session()
+            if attempt == 2:
+                raise
+            time.sleep(0.1 * (attempt + 1))
+
+    raise FileNotFoundError(f"Analysis session could not be read: {session_id}")
 
 
 def load_session_stems(session_id: str) -> tuple[dict[str, np.ndarray], int]:
