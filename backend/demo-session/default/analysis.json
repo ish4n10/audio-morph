@@ -1,0 +1,43 @@
+{
+  "session_id": "default",
+  "source_path": ".api-temp\\sessions\\default\\Enrique Iglesias - Finally Found You (Official Music Video) ft. Sammy Adams.wav",
+  "source_name": "Enrique Iglesias - Finally Found You (Official Music Video) ft. Sammy Adams.wav",
+  "source_url": "https://youtu.be/f_EiqPp-vBM?si=5QN6f0uDtr5CF1Q_",
+  "status": "ready",
+  "available_stems": [
+    "bass",
+    "drums",
+    "other",
+    "vocals"
+  ],
+  "stem_options": [
+    {
+      "value": "full_mix",
+      "label": "Full Mix"
+    },
+    {
+      "value": "vocals",
+      "label": "Vocals"
+    },
+    {
+      "value": "drums",
+      "label": "Drums"
+    },
+    {
+      "value": "bass",
+      "label": "Bass"
+    },
+    {
+      "value": "synth",
+      "label": "Synth (approx)"
+    },
+    {
+      "value": "other",
+      "label": "Other"
+    }
+  ],
+  "sample_rate": 44100,
+  "notes": {
+    "synth": "Synth is approximated from Demucs `other` because the model has no dedicated synth stem."
+  }
+}

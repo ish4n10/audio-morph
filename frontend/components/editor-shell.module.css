@@ -16,6 +16,7 @@
 .wavePanel {
   position: relative;
   isolation: isolate;
+  cursor: pointer;
 }
 
 .waveBars {

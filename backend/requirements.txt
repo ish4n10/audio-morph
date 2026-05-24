@@ -4,6 +4,8 @@ librosa
 numpy
 scipy
 soundfile
+spotdl
 torch
 python-multipart
 uvicorn
+yt-dlp

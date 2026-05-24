@@ -1,6 +1,10 @@
 "use client";
 
-import type { ChangeEvent } from "react";
+import type {
+  ChangeEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import {
@@ -14,12 +18,26 @@ import {
 
 import styles from "./editor-shell.module.css";
 
-const BACKEND_URL =
-  process.env.NEXT_PUBLIC_AUDIO_BACKEND_URL ?? "http://127.0.0.1:8000";
+function normalizeBackendUrl(rawValue: string | undefined) {
+  const fallback = "http://127.0.0.1:8000";
+  if (!rawValue || !rawValue.trim()) {
+    return fallback;
+  }
+
+  const trimmed = rawValue.trim().replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+
+  return `https://${trimmed}`;
+}
+
+const BACKEND_URL = normalizeBackendUrl(process.env.NEXT_PUBLIC_AUDIO_BACKEND_URL);
 
 const EQ_BANDS = [60, 150, 400, 1000, 2500, 6000, 16000] as const;
 const DEFAULT_EQ_GAINS = [0, 0, 0, 0, 0, 0, 0];
 const DEFAULT_REVERB_DECAY = 1.4;
+const DEMO_PROJECT_CACHE_KEY = "audio-morph-demo-session";
 const STEM_COLORS: Record<string, string> = {
   full_mix: "rgba(100, 68, 248, 0.18)",
   vocals: "rgba(255, 112, 147, 0.22)",
@@ -61,6 +79,10 @@ type AnalyzeUploadResponse = {
   available_stems?: string[];
   stem_options?: StemOption[];
   stem_urls?: Record<string, string>;
+  source_audio_url?: string;
+  source_name?: string;
+  source_url?: string;
+  is_demo?: boolean;
 };
 
 type StemUiSettings = {
@@ -110,6 +132,12 @@ type LiveStemEngine = {
   stems: Record<string, StemChannel>;
   clock: HTMLAudioElement;
   dispose: () => void;
+};
+
+type AudioGraphContext = AudioContext | OfflineAudioContext;
+
+type StemChainHost = {
+  chain: EffectChain;
 };
 
 function createDefaultStemUiSettings(): StemUiSettings {
@@ -235,7 +263,7 @@ function gainToPercent(gain: number) {
 }
 
 function pointerEventToEqGain(
-  event: React.PointerEvent<HTMLButtonElement>,
+  event: ReactPointerEvent<HTMLButtonElement>,
   element: HTMLButtonElement,
 ) {
   const rect = element.getBoundingClientRect();
@@ -287,25 +315,25 @@ function waitForMediaReady(audio: HTMLAudioElement) {
       reject(new Error(`Could not load ${audio.currentSrc || audio.src}`));
     };
     const cleanup = () => {
-      audio.removeEventListener("loadedmetadata", onReady);
       audio.removeEventListener("canplay", onReady);
+      audio.removeEventListener("canplaythrough", onReady);
       audio.removeEventListener("error", onError);
     };
 
-    if (audio.readyState >= 1) {
+    if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
       resolve();
       return;
     }
 
-    audio.addEventListener("loadedmetadata", onReady);
     audio.addEventListener("canplay", onReady);
+    audio.addEventListener("canplaythrough", onReady);
     audio.addEventListener("error", onError);
     audio.load();
   });
 }
 
 function createImpulseResponse(
-  context: AudioContext,
+  context: AudioGraphContext,
   decaySeconds: number,
   channels = 2,
 ) {
@@ -326,14 +354,14 @@ function createImpulseResponse(
   return impulse;
 }
 
-function smoothParam(param: AudioParam, context: AudioContext, nextValue: number) {
+function smoothParam(param: AudioParam, context: AudioGraphContext, nextValue: number) {
   param.cancelScheduledValues(context.currentTime);
   param.setValueAtTime(param.value, context.currentTime);
   param.linearRampToValueAtTime(nextValue, context.currentTime + 0.08);
 }
 
 function createEffectChain(
-  context: AudioContext,
+  context: AudioGraphContext,
   destination: AudioNode,
   impulse: AudioBuffer,
 ) {
@@ -398,8 +426,41 @@ function createEffectChain(
   };
 }
 
+function applySettingsToGraph(
+  context: AudioGraphContext,
+  masterChain: EffectChain,
+  stems: Record<string, StemChainHost>,
+  settingsByStem: Record<string, StemUiSettings>,
+) {
+  Object.values(stems).forEach((channel) => resetChain(context, channel.chain));
+  resetChain(context, masterChain);
+
+  const masterSettings = settingsByStem.full_mix;
+  if (masterSettings) {
+    applyChainSettings(context, masterChain, toChainSettings(masterSettings));
+  }
+
+  for (const [targetStem, settings] of Object.entries(settingsByStem)) {
+    if (targetStem === "full_mix") {
+      continue;
+    }
+
+    const resolvedTarget = resolveStemTarget(targetStem);
+    if (!resolvedTarget) {
+      continue;
+    }
+
+    const channel = stems[resolvedTarget];
+    if (!channel) {
+      continue;
+    }
+
+    applyChainSettings(context, channel.chain, toChainSettings(settings));
+  }
+}
+
 function resetChain(
-  context: AudioContext,
+  context: AudioGraphContext,
   chain: EffectChain,
   keepReverbTail = false,
 ) {
@@ -413,7 +474,7 @@ function resetChain(
 }
 
 function applyChainSettings(
-  context: AudioContext,
+  context: AudioGraphContext,
   chain: EffectChain,
   settings: ChainSettings,
 ) {
@@ -429,10 +490,93 @@ function applyChainSettings(
   smoothParam(chain.lfoDepth.gain, context, Math.min(Math.max(settings.eightDDepth, 0), 1));
 }
 
-function syncStemTimes(engine: LiveStemEngine, nextTime: number) {
+function clampSeekTime(audio: HTMLAudioElement, nextTime: number) {
+  if (Number.isFinite(audio.duration) && audio.duration > 0) {
+    return clamp(nextTime, 0, audio.duration);
+  }
+  return Math.max(0, nextTime);
+}
+
+function seekAudioElement(audio: HTMLAudioElement, nextTime: number) {
+  const safeTime = clampSeekTime(audio, nextTime);
+
+  const applySeek = () => {
+    try {
+      if (typeof audio.fastSeek === "function") {
+        audio.fastSeek(safeTime);
+      } else {
+        audio.currentTime = safeTime;
+      }
+    } catch {
+      audio.currentTime = safeTime;
+    }
+  };
+
+  if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) {
+    applySeek();
+    return;
+  }
+
+  const onReady = () => {
+    cleanup();
+    applySeek();
+  };
+  const onError = () => {
+    cleanup();
+  };
+  const cleanup = () => {
+    audio.removeEventListener("loadedmetadata", onReady);
+    audio.removeEventListener("canplay", onReady);
+    audio.removeEventListener("error", onError);
+  };
+
+  audio.addEventListener("loadedmetadata", onReady, { once: true });
+  audio.addEventListener("canplay", onReady, { once: true });
+  audio.addEventListener("error", onError, { once: true });
+}
+
+function waitForAudioSeek(audio: HTMLAudioElement, nextTime: number) {
+  const safeTime = clampSeekTime(audio, nextTime);
+
+  return new Promise<void>((resolve) => {
+    if (!audio.seeking && Math.abs(audio.currentTime - safeTime) <= 0.08) {
+      resolve();
+      return;
+    }
+
+    let settled = false;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const onSettled = () => {
+      if (!audio.seeking && Math.abs(audio.currentTime - safeTime) <= 0.12) {
+        finish();
+      }
+    };
+    const cleanup = () => {
+      audio.removeEventListener("seeked", onSettled);
+      audio.removeEventListener("timeupdate", onSettled);
+      audio.removeEventListener("error", finish);
+      window.clearTimeout(timeoutId);
+    };
+
+    const timeoutId = window.setTimeout(finish, 450);
+    audio.addEventListener("seeked", onSettled);
+    audio.addEventListener("timeupdate", onSettled);
+    audio.addEventListener("error", finish, { once: true });
+  });
+}
+
+function syncStemTimes(engine: LiveStemEngine, nextTime: number, force = false) {
   Object.values(engine.stems).forEach((channel) => {
-    if (Math.abs(channel.audio.currentTime - nextTime) > 0.05) {
-      channel.audio.currentTime = nextTime;
+    const safeTime = clampSeekTime(channel.audio, nextTime);
+    if (force || Math.abs(channel.audio.currentTime - safeTime) > 0.05) {
+      seekAudioElement(channel.audio, safeTime);
     }
   });
 }
@@ -447,6 +591,9 @@ async function playStemEngine(engine: LiveStemEngine, nextTime: number) {
     await engine.context.resume();
   }
 
+  await Promise.all(
+    Object.values(engine.stems).map((channel) => waitForAudioSeek(channel.audio, nextTime)),
+  );
   await Promise.all(Object.values(engine.stems).map((channel) => channel.audio.play()));
 }
 
@@ -539,31 +686,169 @@ function applyAllLiveSettingsToEngine(
   engine: LiveStemEngine,
   settingsByStem: Record<string, StemUiSettings>,
 ) {
-  Object.values(engine.stems).forEach((channel) => resetChain(engine.context, channel.chain));
-  resetChain(engine.context, engine.masterChain);
+  applySettingsToGraph(engine.context, engine.masterChain, engine.stems, settingsByStem);
+}
 
-  const masterSettings = settingsByStem.full_mix;
-  if (masterSettings) {
-    applyChainSettings(engine.context, engine.masterChain, toChainSettings(masterSettings));
+function setPlaybackPosition(
+  currentTimeRef: { current: number },
+  setCurrentTime: (value: number) => void,
+  nextTime: number,
+) {
+  const safeTime = Math.max(0, nextTime);
+  currentTimeRef.current = safeTime;
+  setCurrentTime(safeTime);
+}
+
+async function fetchDecodedStemBuffers(
+  engine: LiveStemEngine,
+): Promise<Record<string, AudioBuffer>> {
+  const decodeContext = new AudioContext();
+
+  try {
+    const decodedEntries = await Promise.all(
+      Object.entries(engine.stems).map(async ([stemName, channel]) => {
+        const sourceUrl = channel.audio.currentSrc || channel.audio.src;
+        const response = await fetch(sourceUrl);
+        if (!response.ok) {
+          throw new Error(`Could not fetch the ${stemName} layer for export.`);
+        }
+
+        const arrayBuffer = await response.arrayBuffer();
+        const decoded = await decodeContext.decodeAudioData(arrayBuffer.slice(0));
+        return [stemName, decoded] as const;
+      }),
+    );
+
+    return Object.fromEntries(decodedEntries);
+  } finally {
+    void decodeContext.close();
+  }
+}
+
+function audioBufferToWavBlob(buffer: AudioBuffer): Blob {
+  const channelCount = Math.min(2, buffer.numberOfChannels);
+  const sampleRate = buffer.sampleRate;
+  const frameCount = buffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = channelCount * bytesPerSample;
+  const dataSize = frameCount * blockAlign;
+  const bufferView = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(bufferView);
+
+  const writeString = (offset: number, value: string) => {
+    for (let index = 0; index < value.length; index += 1) {
+      view.setUint8(offset + index, value.charCodeAt(index));
+    }
+  };
+
+  writeString(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeString(8, "WAVE");
+  writeString(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channelCount, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bytesPerSample * 8, true);
+  writeString(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  let writeOffset = 44;
+  const left = buffer.getChannelData(0);
+  const right = channelCount > 1 ? buffer.getChannelData(1) : left;
+
+  for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
+    const leftSample = Math.max(-1, Math.min(1, left[frameIndex] ?? 0));
+    view.setInt16(
+      writeOffset,
+      leftSample < 0 ? leftSample * 0x8000 : leftSample * 0x7fff,
+      true,
+    );
+    writeOffset += 2;
+
+    if (channelCount > 1) {
+      const rightSample = Math.max(-1, Math.min(1, right[frameIndex] ?? 0));
+      view.setInt16(
+        writeOffset,
+        rightSample < 0 ? rightSample * 0x8000 : rightSample * 0x7fff,
+        true,
+      );
+      writeOffset += 2;
+    }
   }
 
-  for (const [targetStem, settings] of Object.entries(settingsByStem)) {
-    if (targetStem === "full_mix") {
-      continue;
-    }
+  return new Blob([bufferView], { type: "audio/wav" });
+}
 
-    const resolvedTarget = resolveStemTarget(targetStem);
-    if (!resolvedTarget) {
-      continue;
-    }
-
-    const channel = engine.stems[resolvedTarget];
-    if (!channel) {
-      continue;
-    }
-
-    applyChainSettings(engine.context, channel.chain, toChainSettings(settings));
+async function renderFrontendLiveMixBlob(
+  engine: LiveStemEngine,
+  settingsByStem: Record<string, StemUiSettings>,
+  outputVolumePercent: number,
+) {
+  const decodedStems = await fetchDecodedStemBuffers(engine);
+  const stemBuffers = Object.values(decodedStems);
+  if (stemBuffers.length === 0) {
+    throw new Error("There are no live layers available to export yet.");
   }
+
+  const sampleRate = stemBuffers[0].sampleRate;
+  const frameCount = Math.max(...stemBuffers.map((buffer) => buffer.length));
+  const offline = new OfflineAudioContext(2, frameCount, sampleRate);
+
+  const masterGain = offline.createGain();
+  masterGain.gain.value = outputVolumePercent / 100;
+  masterGain.connect(offline.destination);
+
+  const masterChain = createEffectChain(
+    offline,
+    masterGain,
+    createImpulseResponse(offline, DEFAULT_REVERB_DECAY),
+  );
+
+  const stemHosts: Record<string, StemChainHost> = {};
+  for (const [stemName, decodedBuffer] of Object.entries(decodedStems)) {
+    const source = offline.createBufferSource();
+    source.buffer = decodedBuffer;
+
+    const chain = createEffectChain(
+      offline,
+      masterChain.input,
+      createImpulseResponse(offline, DEFAULT_REVERB_DECAY),
+    );
+
+    source.connect(chain.input);
+    source.start(0);
+    stemHosts[stemName] = { chain };
+  }
+
+  applySettingsToGraph(offline, masterChain, stemHosts, settingsByStem);
+  const renderedBuffer = await offline.startRendering();
+  return audioBufferToWavBlob(renderedBuffer);
+}
+
+async function prepareAnalyzedSession(
+  payload: AnalyzeUploadResponse,
+  cacheKey: string,
+  volume: number,
+) {
+  const nextStemOptions =
+    payload.stem_options?.length
+      ? payload.stem_options
+      : [{ value: "full_mix", label: "Full Mix" }];
+  const cachedSettings = loadCachedStemSettings(cacheKey);
+  const normalizedSettings = normalizeStemSettings(nextStemOptions, cachedSettings);
+
+  const liveEngine = await createLiveStemEngine(payload.stem_urls ?? {});
+  liveEngine.masterGain.gain.value = volume / 100;
+  applyAllLiveSettingsToEngine(liveEngine, normalizedSettings);
+
+  return {
+    nextStemOptions,
+    normalizedSettings,
+    liveEngine,
+  };
 }
 
 export function AudioEditorShell() {
@@ -571,13 +856,21 @@ export function AudioEditorShell() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const liveEngineRef = useRef<LiveStemEngine | null>(null);
   const isLoadingProfileRef = useRef(false);
+  const waveformPanelRef = useRef<HTMLDivElement | null>(null);
+  const isScrubbingRef = useRef(false);
+  const scrubReleaseTimeoutRef = useRef<number | null>(null);
+  const currentTimeRef = useRef(0);
+  const demoBootstrappedRef = useRef(false);
+  const userProjectStartedRef = useRef(false);
 
   const [fileName, setFileName] = useState("Upload a track");
+  const [sourceLink, setSourceLink] = useState("");
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(80);
   const [originalUrl, setOriginalUrl] = useState<string | null>(null);
+  const [isOriginalReady, setIsOriginalReady] = useState(false);
   const [playbackMode, setPlaybackMode] = useState<"original" | "live_stems">("original");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [projectCacheKey, setProjectCacheKey] = useState<string | null>(null);
@@ -620,9 +913,24 @@ export function AudioEditorShell() {
   const liveControlsDisabled = isAnalyzing || !liveReady;
 
   useEffect(() => {
+    setIsOriginalReady(false);
+    setDuration(0);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+  }, [originalUrl]);
+
+  useEffect(() => {
     return () => {
-      if (originalUrl) {
+      if (originalUrl?.startsWith("blob:")) {
         URL.revokeObjectURL(originalUrl);
+      }
+    };
+  }, [originalUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (scrubReleaseTimeoutRef.current !== null) {
+        window.clearTimeout(scrubReleaseTimeoutRef.current);
       }
 
       if (liveEngineRef.current) {
@@ -630,7 +938,7 @@ export function AudioEditorShell() {
         liveEngineRef.current = null;
       }
     };
-  }, [originalUrl]);
+  }, []);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -639,7 +947,7 @@ export function AudioEditorShell() {
     if (liveEngineRef.current) {
       liveEngineRef.current.masterGain.gain.value = volume / 100;
     }
-  }, [volume]);
+  }, []);
 
   useEffect(() => {
     const currentSettings =
@@ -718,19 +1026,99 @@ export function AudioEditorShell() {
   }, [selectedStem, sessionId, fileName]);
 
   useEffect(() => {
+    if (demoBootstrappedRef.current || userProjectStartedRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadDemoSession = async () => {
+      try {
+        const response = await fetch(`${BACKEND_URL}/api/v1/audio/demo-session`);
+        if (!response.ok) {
+          return;
+        }
+
+        const payload = (await response.json()) as AnalyzeUploadResponse;
+        if (
+          cancelled ||
+          userProjectStartedRef.current ||
+          !payload.session_id ||
+          !payload.source_audio_url
+        ) {
+          return;
+        }
+
+        const { nextStemOptions, normalizedSettings, liveEngine } = await prepareAnalyzedSession(
+          payload,
+          DEMO_PROJECT_CACHE_KEY,
+          volume,
+        );
+
+        if (cancelled || userProjectStartedRef.current) {
+          liveEngine.dispose();
+          return;
+        }
+
+        demoBootstrappedRef.current = true;
+        setProjectCacheKey(DEMO_PROJECT_CACHE_KEY);
+        setSessionId(payload.session_id);
+        setOriginalUrl(new URL(payload.source_audio_url, BACKEND_URL).toString());
+        setFileName(payload.source_name || "Audio Morph Demo Track");
+        setPlaybackMode("original");
+        setStemOptions(nextStemOptions);
+        setSelectedStem("full_mix");
+        setStemSettingsByTarget(normalizedSettings);
+        applyUiSettings(normalizedSettings.full_mix ?? createDefaultStemUiSettings(), {
+          setBassGain,
+          setBassCutoff,
+          setEqGains,
+          setReverbMix,
+          setReverbDecay,
+          setEightDSpeed,
+          setEightDDepth,
+        });
+        liveEngineRef.current = liveEngine;
+        setLiveReady(true);
+        setProcessingError(null);
+        setStatusText(
+          "A demo track is loaded so you can try the filters immediately. Upload your own track anytime.",
+        );
+      } catch {
+        // Keep the empty state if the demo session is unavailable.
+      }
+    };
+
+    void loadDemoSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isPlaying) {
       return;
     }
 
     let frameId = 0;
     const tick = () => {
+      if (isScrubbingRef.current) {
+        frameId = window.requestAnimationFrame(tick);
+        return;
+      }
+
       if (playbackMode === "original" && audioRef.current) {
-        setCurrentTime(audioRef.current.currentTime || 0);
+        setPlaybackPosition(currentTimeRef, setCurrentTime, audioRef.current.currentTime || 0);
         if (audioRef.current.ended) {
           setIsPlaying(false);
         }
       } else if (playbackMode === "live_stems" && liveEngineRef.current) {
-        setCurrentTime(liveEngineRef.current.clock.currentTime || 0);
+        setPlaybackPosition(
+          currentTimeRef,
+          setCurrentTime,
+          liveEngineRef.current.clock.currentTime || 0,
+        );
         if (liveEngineRef.current.clock.ended) {
           setIsPlaying(false);
         }
@@ -788,6 +1176,7 @@ export function AudioEditorShell() {
       return;
     }
 
+    userProjectStartedRef.current = true;
     pauseCurrentMode();
     if (liveEngineRef.current) {
       liveEngineRef.current.dispose();
@@ -805,6 +1194,7 @@ export function AudioEditorShell() {
     });
     setPlaybackMode("original");
     setFileName(file.name);
+    currentTimeRef.current = 0;
     setCurrentTime(0);
     setDuration(0);
     setSessionId(null);
@@ -837,12 +1227,11 @@ export function AudioEditorShell() {
       }
 
       const payload = (await response.json()) as AnalyzeUploadResponse;
-      const nextStemOptions =
-        payload.stem_options?.length
-          ? payload.stem_options
-          : [{ value: "full_mix", label: "Full Mix" }];
-      const cachedSettings = loadCachedStemSettings(cacheKey);
-      const normalizedSettings = normalizeStemSettings(nextStemOptions, cachedSettings);
+      const { nextStemOptions, normalizedSettings, liveEngine } = await prepareAnalyzedSession(
+        payload,
+        cacheKey,
+        volume,
+      );
 
       setSessionId(payload.session_id);
       setStemOptions(nextStemOptions);
@@ -857,10 +1246,7 @@ export function AudioEditorShell() {
         setEightDDepth,
       });
 
-      const liveEngine = await createLiveStemEngine(payload.stem_urls ?? {});
-      liveEngine.masterGain.gain.value = volume / 100;
       liveEngineRef.current = liveEngine;
-      applyAllLiveSettingsToEngine(liveEngine, normalizedSettings);
       setLiveReady(true);
       setPlaybackMode("live_stems");
       setStatusText(
@@ -876,16 +1262,156 @@ export function AudioEditorShell() {
     }
   }
 
+  async function analyzeSourceLink() {
+    if (!sourceLink.trim()) {
+      setProcessingError("Paste a YouTube video link or a Spotify track link first.");
+      return;
+    }
+
+    userProjectStartedRef.current = true;
+    pauseCurrentMode();
+    if (liveEngineRef.current) {
+      liveEngineRef.current.dispose();
+      liveEngineRef.current = null;
+    }
+
+    const normalizedLabel = sourceLink.includes("spotify.com")
+      ? "Spotify track"
+      : "Linked track";
+
+    setLiveReady(false);
+    setOriginalUrl((current) => {
+      if (current) {
+        URL.revokeObjectURL(current);
+      }
+      return null;
+    });
+    setPlaybackMode("original");
+    setFileName(normalizedLabel);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+    setDuration(0);
+    setSessionId(null);
+    setStemOptions([{ value: "full_mix", label: "Full Mix" }]);
+    setSelectedStem("full_mix");
+    setStemSettingsByTarget({ full_mix: createDefaultStemUiSettings() });
+    setTimelineStart(0);
+    setTimelineEnd(12);
+    setTimelineFilters([]);
+    setSelectedTimelineId(null);
+    setIsAnalyzing(true);
+    setProcessingError(null);
+    setStatusText("Fetching the source track so it can start playing.");
+
+    try {
+      const formData = new FormData();
+      formData.append("source_url", sourceLink.trim());
+      const response = await fetch(`${BACKEND_URL}/api/v1/audio/download-link`, {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as
+          | { error?: string; detail?: string }
+          | null;
+        throw new Error(payload?.error ?? payload?.detail ?? "Link import failed.");
+      }
+
+      const payload = (await response.json()) as AnalyzeUploadResponse;
+      const cacheKey = `audio-morph-link-settings:${sourceLink.trim()}`;
+
+      setProjectCacheKey(cacheKey);
+      setSessionId(payload.session_id);
+      setStemOptions([{ value: "full_mix", label: "Full Mix" }]);
+      setStemSettingsByTarget({ full_mix: createDefaultStemUiSettings() });
+      applyUiSettings(createDefaultStemUiSettings(), {
+        setBassGain,
+        setBassCutoff,
+        setEqGains,
+        setReverbMix,
+        setReverbDecay,
+        setEightDSpeed,
+        setEightDDepth,
+      });
+      setOriginalUrl(
+        payload.source_audio_url ? new URL(payload.source_audio_url, BACKEND_URL).toString() : null,
+      );
+      setFileName(payload.source_name || normalizedLabel);
+      setPlaybackMode("original");
+      setStatusText(
+        "The source track was downloaded. Loading it into the player while editable layers are prepared in the background.",
+      );
+      void analyzePreparedLinkSession(payload.session_id, cacheKey);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unexpected link import error.";
+      setProcessingError(message);
+      setStatusText("Could not import that link.");
+    }
+  }
+
+  async function analyzePreparedLinkSession(sessionIdToAnalyze: string, cacheKey: string) {
+    try {
+      const formData = new FormData();
+      formData.append("session_id", sessionIdToAnalyze);
+      const response = await fetch(`${BACKEND_URL}/api/v1/audio/analyze-session`, {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as
+          | { error?: string; detail?: string }
+          | null;
+        throw new Error(payload?.error ?? payload?.detail ?? "Layer analysis failed.");
+      }
+
+      const payload = (await response.json()) as AnalyzeUploadResponse;
+      const { nextStemOptions, normalizedSettings, liveEngine } = await prepareAnalyzedSession(
+        payload,
+        cacheKey,
+        volume,
+      );
+
+      setStemOptions(nextStemOptions);
+      setStemSettingsByTarget(normalizedSettings);
+
+      liveEngineRef.current = liveEngine;
+      setLiveReady(true);
+      setStatusText(
+        "Layers are ready. You can keep listening to the original or switch to Live Mix whenever you want.",
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unexpected layer analysis error.";
+      setProcessingError(message);
+      setStatusText("The original track is ready, but the editable layers could not be prepared.");
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }
+
   async function togglePlayback() {
     if (playbackMode === "original") {
       const audio = audioRef.current;
-      if (!audio || !originalUrl) {
+      if (!audio || !originalUrl || !isOriginalReady) {
         return;
       }
 
       if (audio.paused) {
-        await audio.play();
-        setIsPlaying(true);
+        try {
+          await waitForAudioSeek(audio, currentTimeRef.current);
+          await audio.play();
+          setIsPlaying(true);
+        } catch (error) {
+          if (error instanceof DOMException && error.name === "AbortError") {
+            return;
+          }
+          const message =
+            error instanceof Error ? error.message : "The track is still loading.";
+          setProcessingError(message);
+          setStatusText("The original track is still getting ready to play.");
+        }
         return;
       }
 
@@ -900,8 +1426,15 @@ export function AudioEditorShell() {
     }
 
     if (engine.clock.paused) {
-      await playStemEngine(engine, currentTime);
-      setIsPlaying(true);
+      try {
+        await playStemEngine(engine, currentTimeRef.current);
+        setIsPlaying(true);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "The live mix is not ready to play yet.";
+        setProcessingError(message);
+        setStatusText("The live mix is still getting ready. Try again in a moment.");
+      }
       return;
     }
 
@@ -910,13 +1443,35 @@ export function AudioEditorShell() {
   }
 
   function onSeek(nextValue: number) {
-    setCurrentTime(nextValue);
+    const safeTime = Math.max(0, nextValue);
+    isScrubbingRef.current = true;
+    if (scrubReleaseTimeoutRef.current !== null) {
+      window.clearTimeout(scrubReleaseTimeoutRef.current);
+    }
+
+    setPlaybackPosition(currentTimeRef, setCurrentTime, safeTime);
     if (audioRef.current) {
-      audioRef.current.currentTime = nextValue;
+      seekAudioElement(audioRef.current, safeTime);
     }
     if (liveEngineRef.current) {
-      syncStemTimes(liveEngineRef.current, nextValue);
+      syncStemTimes(liveEngineRef.current, safeTime, true);
     }
+
+    scrubReleaseTimeoutRef.current = window.setTimeout(() => {
+      isScrubbingRef.current = false;
+      scrubReleaseTimeoutRef.current = null;
+    }, 180);
+  }
+
+  function onWaveformSeek(event: ReactMouseEvent<HTMLDivElement>) {
+    const panel = waveformPanelRef.current;
+    if (!panel || duration <= 0) {
+      return;
+    }
+
+    const rect = panel.getBoundingClientRect();
+    const progress = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+    onSeek(progress * duration);
   }
 
   function onVolumeChange(nextValue: number) {
@@ -929,7 +1484,7 @@ export function AudioEditorShell() {
     );
   }
 
-  function startEqDrag(index: number, event: React.PointerEvent<HTMLButtonElement>) {
+  function startEqDrag(index: number, event: ReactPointerEvent<HTMLButtonElement>) {
     event.preventDefault();
     const element = event.currentTarget;
     eqDragIndexRef.current = index;
@@ -937,7 +1492,7 @@ export function AudioEditorShell() {
     updateEqBand(index, pointerEventToEqGain(event, element));
   }
 
-  function moveEqDrag(index: number, event: React.PointerEvent<HTMLButtonElement>) {
+  function moveEqDrag(index: number, event: ReactPointerEvent<HTMLButtonElement>) {
     if (eqDragIndexRef.current !== index) {
       return;
     }
@@ -945,7 +1500,7 @@ export function AudioEditorShell() {
     updateEqBand(index, pointerEventToEqGain(event, event.currentTarget));
   }
 
-  function endEqDrag(index: number, event: React.PointerEvent<HTMLButtonElement>) {
+  function endEqDrag(index: number, event: ReactPointerEvent<HTMLButtonElement>) {
     if (eqDragIndexRef.current !== index) {
       return;
     }
@@ -1035,10 +1590,10 @@ export function AudioEditorShell() {
 
     pauseCurrentMode();
     if (nextMode === "original" && audioRef.current) {
-      audioRef.current.currentTime = currentTime;
+      seekAudioElement(audioRef.current, currentTimeRef.current);
     }
     if (nextMode === "live_stems" && liveEngineRef.current) {
-      syncStemTimes(liveEngineRef.current, currentTime);
+      syncStemTimes(liveEngineRef.current, currentTimeRef.current, true);
     }
     setPlaybackMode(nextMode);
   }
@@ -1054,14 +1609,32 @@ export function AudioEditorShell() {
     setStatusText("Preparing your MP3 export...");
 
     try {
-      const formData = new FormData();
-      formData.append("session_id", sessionId);
-      formData.append("stem_settings", JSON.stringify(stemSettingsByTarget));
+      const baseName = fileName.replace(/\.[^/.]+$/, "") || "audio-morph-export";
+      let response: globalThis.Response;
 
-      const response = await fetch(`${BACKEND_URL}/api/v1/audio/export-mp3`, {
-        method: "POST",
-        body: formData,
-      });
+      if (liveReady && liveEngineRef.current) {
+        setStatusText("Rendering the current live mix from the browser for export...");
+        const wavBlob = await renderFrontendLiveMixBlob(
+          liveEngineRef.current,
+          stemSettingsByTarget,
+          volume,
+        );
+        const formData = new FormData();
+        formData.append("audio_file", wavBlob, `${baseName}.wav`);
+        formData.append("base_name", baseName);
+        response = await fetch(`${BACKEND_URL}/api/v1/audio/transcode-mp3`, {
+          method: "POST",
+          body: formData,
+        });
+      } else {
+        const formData = new FormData();
+        formData.append("session_id", sessionId);
+        formData.append("stem_settings", JSON.stringify(stemSettingsByTarget));
+        response = await fetch(`${BACKEND_URL}/api/v1/audio/export-mp3`, {
+          method: "POST",
+          body: formData,
+        });
+      }
 
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as
@@ -1072,18 +1645,23 @@ export function AudioEditorShell() {
 
       const blob = await response.blob();
       const exportFormat = response.headers.get("X-Export-Format") ?? "mp3";
+      const exportSource = response.headers.get("X-Export-Source") ?? "backend-render";
       const downloadUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = downloadUrl;
-      anchor.download = `${fileName.replace(/\.[^/.]+$/, "") || "audio-morph-export"}.${exportFormat}`;
+      anchor.download = `${baseName}.${exportFormat}`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(downloadUrl);
       setStatusText(
         exportFormat === "mp3"
-          ? "Your MP3 export is ready."
-          : "ffmpeg was not available, so the track was exported as WAV.",
+          ? exportSource === "frontend-live-mix"
+            ? "Your current live mix was exported as MP3."
+            : "Your MP3 export is ready."
+          : exportSource === "frontend-live-mix"
+            ? "ffmpeg was not available, so the current live mix was exported as WAV."
+            : "ffmpeg was not available, so the track was exported as WAV.",
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unexpected MP3 export error.";
@@ -1120,23 +1698,44 @@ export function AudioEditorShell() {
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={triggerUpload}
-                  className="inline-flex items-center gap-3 rounded-2xl bg-lilac-600 px-5 py-4 text-base font-medium text-white transition hover:bg-lilac-700"
-                >
-                  <Upload className="h-5 w-5" />
-                  Upload Track
-                </button>
-                <button
-                  type="button"
-                  onClick={exportMp3}
-                  disabled={!sessionId || isAnalyzing || isExporting}
-                  className="inline-flex items-center gap-3 rounded-2xl border border-lilac-200 bg-white px-5 py-4 text-base font-medium text-lilac-700 transition hover:bg-lilac-50 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <AudioLines className="h-5 w-5" />
-                  {isExporting ? "Exporting..." : "Export MP3"}
-                </button>
+                <div className="flex w-full max-w-[520px] flex-col gap-3">
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={triggerUpload}
+                      className="inline-flex items-center gap-3 rounded-2xl bg-lilac-600 px-5 py-4 text-base font-medium text-white transition hover:bg-lilac-700"
+                    >
+                      <Upload className="h-5 w-5" />
+                      Upload Track
+                    </button>
+                    <button
+                      type="button"
+                      onClick={exportMp3}
+                      disabled={!sessionId || isAnalyzing || isExporting}
+                      className="inline-flex items-center gap-3 rounded-2xl border border-lilac-200 bg-white px-5 py-4 text-base font-medium text-lilac-700 transition hover:bg-lilac-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <AudioLines className="h-5 w-5" />
+                      {isExporting ? "Exporting..." : "Export MP3"}
+                    </button>
+                  </div>
+                  <div className="flex gap-3">
+                    <input
+                      type="url"
+                      value={sourceLink}
+                      onChange={(event) => setSourceLink(event.target.value)}
+                      placeholder="Paste a YouTube video or Spotify track link"
+                      className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-700 outline-none transition focus:border-lilac-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={analyzeSourceLink}
+                      disabled={isAnalyzing}
+                      className="inline-flex items-center justify-center rounded-2xl border border-slate-200 bg-white px-5 py-3 text-base font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Load Link
+                    </button>
+                  </div>
+                </div>
               </div>
               <input
                 ref={fileInputRef}
@@ -1161,7 +1760,7 @@ export function AudioEditorShell() {
                   <button
                     type="button"
                     onClick={togglePlayback}
-                    disabled={playbackMode === "original" ? !originalUrl : !liveReady}
+                    disabled={playbackMode === "original" ? !originalUrl || !isOriginalReady : !liveReady}
                     className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-lilac-600 text-white transition hover:bg-lilac-700 disabled:cursor-not-allowed disabled:bg-slate-200"
                   >
                     {isPlaying ? <Pause className="h-7 w-7" /> : <Play className="h-7 w-7" />}
@@ -1214,7 +1813,12 @@ export function AudioEditorShell() {
               </div>
 
               <div className="mt-6 rounded-[24px] border border-slate-200/80 bg-slate-50/70 p-5">
-                <div className={styles.wavePanel}>
+                <div
+                  ref={waveformPanelRef}
+                  className={styles.wavePanel}
+                  onClick={onWaveformSeek}
+                  role="presentation"
+                >
                   <div className={`${styles.waveBars} ${styles.waveTall}`}>
                     {waveformBars.map((height, index) => (
                       <span
@@ -1244,7 +1848,10 @@ export function AudioEditorShell() {
                                 ? "0 0 0 2px rgba(100, 68, 248, 0.22)"
                                 : "none",
                             }}
-                            onClick={() => loadTimelineFilter(region)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              loadTimelineFilter(region);
+                            }}
                           >
                             <span className={styles.timelineRegionLabel}>
                               {region.target_stem.replace("_", " ")}
@@ -1261,6 +1868,7 @@ export function AudioEditorShell() {
                     max={duration || 0}
                     step={0.1}
                     value={Math.min(currentTime, duration || 0)}
+                    onInput={(event) => onSeek(Number((event.target as HTMLInputElement).value))}
                     onChange={(event) => onSeek(Number(event.target.value))}
                     disabled={duration <= 0}
                   />
@@ -1659,17 +2267,30 @@ export function AudioEditorShell() {
         <audio
           ref={audioRef}
           src={originalUrl ?? undefined}
-          preload="metadata"
+          preload="auto"
           onLoadedMetadata={(event) => {
             const nextDuration = event.currentTarget.duration || 0;
             setDuration(nextDuration);
+            currentTimeRef.current = 0;
             setCurrentTime(0);
             setTimelineStart(0);
             setTimelineEnd(Math.min(nextDuration || 12, 12));
           }}
+          onCanPlay={() => {
+            setIsOriginalReady(true);
+            if (!liveReady) {
+              setStatusText(
+                "The original track is ready. Editable layers are still being prepared in the background.",
+              );
+            }
+          }}
           onTimeUpdate={(event) => {
             if (playbackMode === "original") {
-              setCurrentTime(event.currentTarget.currentTime);
+              setPlaybackPosition(
+                currentTimeRef,
+                setCurrentTime,
+                event.currentTarget.currentTime,
+              );
             }
           }}
           onEnded={() => setIsPlaying(false)}

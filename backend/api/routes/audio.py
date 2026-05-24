@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,13 +20,19 @@ from src.config import (
     DEFAULT_REVERB_MIX,
 )
 from src.effects import apply_8d, apply_bass_boost, apply_equalizer, apply_reverb
+from src.link_import import download_audio_from_link, get_ffmpeg_location
 from src.stem_analysis import (
+    DEFAULT_DEMO_SESSION_ID,
+    DEFAULT_DEMO_SOURCE_SESSION_ID,
     analyze_uploaded_audio,
     create_analysis_session,
+    ensure_default_demo_session,
     load_analysis_metadata,
     load_session_stems,
     mix_stems,
     resolve_target_stem_name,
+    resolve_session_dir,
+    write_analysis_metadata,
 )
 
 router = APIRouter()
@@ -33,6 +40,16 @@ router = APIRouter()
 PREVIEW_ROOT = Path(".api-temp")
 PREVIEW_UPLOADS = PREVIEW_ROOT / "uploads"
 PREVIEW_RENDERS = PREVIEW_ROOT / "renders"
+PREVIEW_SESSIONS = PREVIEW_ROOT / "sessions"
+DEFAULT_TEMP_DIR_LIMIT_BYTES = int(os.getenv("AUDIO_MORPH_TEMP_LIMIT_BYTES", str(100 * 1024 * 1024)))
+PROTECTED_DEMO_SESSION_IDS = {
+    DEFAULT_DEMO_SESSION_ID,
+    DEFAULT_DEMO_SOURCE_SESSION_ID,
+}
+CONFIGURED_DEMO_SESSION_ID = os.getenv(
+    "AUDIO_MORPH_DEMO_SESSION_ID",
+    DEFAULT_DEMO_SESSION_ID,
+)
 
 
 def ensure_preview_dirs() -> None:
@@ -40,6 +57,69 @@ def ensure_preview_dirs() -> None:
 
     PREVIEW_UPLOADS.mkdir(parents=True, exist_ok=True)
     PREVIEW_RENDERS.mkdir(parents=True, exist_ok=True)
+    PREVIEW_SESSIONS.mkdir(parents=True, exist_ok=True)
+    enforce_temp_storage_limits()
+
+
+def path_size_bytes(path: Path) -> int:
+    """Measure one file or directory recursively."""
+
+    if not path.exists():
+        return 0
+    if path.is_file():
+        return path.stat().st_size
+    return sum(
+        child.stat().st_size
+        for child in path.rglob("*")
+        if child.is_file()
+    )
+
+
+def enforce_directory_limit(
+    root: Path,
+    limit_bytes: int,
+    *,
+    protected_names: set[str] | None = None,
+) -> None:
+    """Delete oldest entries in one temp folder until it fits the size limit."""
+
+    protected_names = protected_names or set()
+    if not root.exists():
+        return
+
+    entries = [entry for entry in root.iterdir() if entry.name not in protected_names]
+    total_size = sum(path_size_bytes(entry) for entry in entries)
+    if total_size <= limit_bytes:
+        return
+
+    entries.sort(key=lambda entry: entry.stat().st_mtime)
+    for entry in entries:
+        if total_size <= limit_bytes:
+            break
+
+        entry_size = path_size_bytes(entry)
+        if entry.is_dir():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            try:
+                entry.unlink()
+            except FileNotFoundError:
+                entry_size = 0
+        total_size -= entry_size
+
+
+def enforce_temp_storage_limits() -> None:
+    """Keep render and session temp storage under the configured limit."""
+
+    enforce_directory_limit(PREVIEW_RENDERS, DEFAULT_TEMP_DIR_LIMIT_BYTES)
+    protected_sessions = set(PROTECTED_DEMO_SESSION_IDS)
+    if CONFIGURED_DEMO_SESSION_ID:
+        protected_sessions.add(CONFIGURED_DEMO_SESSION_ID)
+    enforce_directory_limit(
+        PREVIEW_SESSIONS,
+        DEFAULT_TEMP_DIR_LIMIT_BYTES,
+        protected_names=protected_sessions,
+    )
 
 
 def safe_name(name: str) -> str:
@@ -196,6 +276,92 @@ def build_stem_urls(session_id: str, available_stems: list[str]) -> dict[str, st
     }
 
 
+def build_source_url(session_id: str) -> str:
+    """Build the public URL for the original session source audio."""
+
+    return f"/api/v1/audio/sessions/{session_id}/source"
+
+
+def guess_media_type(path: Path) -> str:
+    """Guess a basic media type from the file extension."""
+
+    extension = path.suffix.lower()
+    if extension == ".wav":
+        return "audio/wav"
+    if extension == ".mp3":
+        return "audio/mpeg"
+    if extension in {".m4a", ".mp4"}:
+        return "audio/mp4"
+    if extension == ".opus":
+        return "audio/ogg"
+    return "application/octet-stream"
+
+
+def resolve_ffmpeg_binary() -> Path | None:
+    """Return the best available ffmpeg executable path, if any."""
+
+    try:
+        ffmpeg_root = get_ffmpeg_location()
+    except RuntimeError:
+        ffmpeg_path = shutil.which("ffmpeg")
+        return Path(ffmpeg_path) if ffmpeg_path else None
+
+    if ffmpeg_root.is_file():
+        return ffmpeg_root
+
+    binary_name = "ffmpeg.exe" if ffmpeg_root.joinpath("ffmpeg.exe").exists() else "ffmpeg"
+    candidate = ffmpeg_root / binary_name
+    return candidate if candidate.exists() else None
+
+
+def ffmpeg_file_response(
+    wav_path: Path,
+    mp3_path: Path,
+    download_stem: str,
+) -> FileResponse:
+    """Convert a WAV render to MP3 when ffmpeg exists, else return WAV."""
+
+    ffmpeg_binary = resolve_ffmpeg_binary()
+    if ffmpeg_binary is None:
+        return FileResponse(
+            path=wav_path,
+            media_type="audio/wav",
+            filename=wav_path.name,
+            headers={
+                "X-Export-Format": "wav",
+                "X-Export-Source": download_stem,
+            },
+        )
+
+    subprocess.run(
+        [
+            str(ffmpeg_binary),
+            "-y",
+            "-i",
+            str(wav_path),
+            "-codec:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            str(mp3_path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    enforce_temp_storage_limits()
+
+    return FileResponse(
+        path=mp3_path,
+        media_type="audio/mpeg",
+        filename=mp3_path.name,
+        headers={
+            "X-Export-Format": "mp3",
+            "X-Export-Source": download_stem,
+        },
+    )
+
+
 @router.post("/analyze-upload")
 async def analyze_upload(
     file: UploadFile = File(...),
@@ -221,7 +387,101 @@ async def analyze_upload(
             str(metadata["session_id"]),
             [str(stem_name) for stem_name in metadata.get("available_stems", [])],
         )
+        metadata["source_audio_url"] = build_source_url(str(metadata["session_id"]))
+        enforce_temp_storage_limits()
         return metadata
+    except Exception as error:  # pragma: no cover - local analysis path
+        return JSONResponse({"error": str(error)}, status_code=500)
+
+
+@router.post("/analyze-link")
+async def analyze_link(
+    source_url: str = Form(...),
+    model_name: str = Form("htdemucs"),
+    device: str = Form("cpu"),
+) -> dict[str, object]:
+    """Download one supported external link and analyze it like an uploaded file."""
+
+    try:
+        ensure_preview_dirs()
+        session_id, session_dir, _ = create_analysis_session("linked-source.wav")
+        source_path = download_audio_from_link(source_url, session_dir)
+        metadata = analyze_uploaded_audio(
+            source_path=source_path,
+            session_dir=session_dir,
+            stems_dir=session_dir / "stems",
+            model_name=model_name,
+            device=device,
+        )
+        metadata["stem_urls"] = build_stem_urls(
+            str(metadata["session_id"]),
+            [str(stem_name) for stem_name in metadata.get("available_stems", [])],
+        )
+        metadata["source_audio_url"] = build_source_url(str(metadata["session_id"]))
+        metadata["source_url"] = source_url
+        enforce_temp_storage_limits()
+        return metadata
+    except Exception as error:  # pragma: no cover - local analysis path
+        return JSONResponse({"error": str(error)}, status_code=500)
+
+
+@router.post("/download-link")
+async def download_link(
+    source_url: str = Form(...),
+) -> dict[str, object]:
+    """Download a supported external link and return a playable original track URL."""
+
+    try:
+        ensure_preview_dirs()
+        session_id, session_dir, _ = create_analysis_session("linked-source.wav")
+        source_path = download_audio_from_link(source_url, session_dir)
+        metadata = {
+            "session_id": session_id,
+            "source_path": str(source_path),
+            "source_name": source_path.name,
+            "source_url": source_url,
+            "status": "downloaded",
+            "available_stems": [],
+            "stem_options": [{"value": "full_mix", "label": "Full Mix"}],
+        }
+        write_analysis_metadata(session_dir, metadata)
+        metadata["source_audio_url"] = build_source_url(session_id)
+        enforce_temp_storage_limits()
+        return metadata
+    except Exception as error:  # pragma: no cover - local download path
+        return JSONResponse({"error": str(error)}, status_code=500)
+
+
+@router.post("/analyze-session")
+async def analyze_existing_session(
+    session_id: str = Form(...),
+    model_name: str = Form("htdemucs"),
+    device: str = Form("cpu"),
+) -> dict[str, object]:
+    """Analyze stems for an existing downloaded session source."""
+
+    try:
+        ensure_preview_dirs()
+        metadata = load_analysis_metadata(session_id)
+        session_dir = resolve_session_dir(session_id)
+        source_path = Path(str(metadata.get("source_path", "")))
+        if not source_path.exists():
+            raise FileNotFoundError("Downloaded source audio could not be found for analysis.")
+
+        analyzed_metadata = analyze_uploaded_audio(
+            source_path=source_path,
+            session_dir=session_dir,
+            stems_dir=session_dir / "stems",
+            model_name=model_name,
+            device=device,
+        )
+        analyzed_metadata["stem_urls"] = build_stem_urls(
+            str(analyzed_metadata["session_id"]),
+            [str(stem_name) for stem_name in analyzed_metadata.get("available_stems", [])],
+        )
+        analyzed_metadata["source_audio_url"] = build_source_url(str(analyzed_metadata["session_id"]))
+        enforce_temp_storage_limits()
+        return analyzed_metadata
     except Exception as error:  # pragma: no cover - local analysis path
         return JSONResponse({"error": str(error)}, status_code=500)
 
@@ -239,7 +499,53 @@ def get_analysis_session(session_id: str) -> dict[str, object]:
         session_id,
         [str(stem_name) for stem_name in metadata.get("available_stems", [])],
     )
+    metadata["source_audio_url"] = build_source_url(session_id)
     return metadata
+
+
+@router.get("/demo-session")
+def get_demo_session() -> dict[str, object]:
+    """Return the built-in demo session for first-time visitors."""
+
+    try:
+        if CONFIGURED_DEMO_SESSION_ID == DEFAULT_DEMO_SESSION_ID:
+            ensure_default_demo_session()
+        metadata = load_analysis_metadata(CONFIGURED_DEMO_SESSION_ID)
+    except FileNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail="The default demo session is not available on this server.",
+        ) from error
+
+    metadata["session_id"] = CONFIGURED_DEMO_SESSION_ID
+    metadata["stem_urls"] = build_stem_urls(
+        CONFIGURED_DEMO_SESSION_ID,
+        [str(stem_name) for stem_name in metadata.get("available_stems", [])],
+    )
+    metadata["source_audio_url"] = build_source_url(CONFIGURED_DEMO_SESSION_ID)
+    metadata["is_demo"] = True
+    return metadata
+
+
+@router.get("/sessions/{session_id}/source", response_model=None)
+def get_source_audio(session_id: str) -> Response:
+    """Serve the original uploaded or downloaded source audio for one session."""
+
+    try:
+        metadata = load_analysis_metadata(session_id)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+    source_path = Path(str(metadata.get("source_path", "")))
+    if not source_path.exists():
+        raise HTTPException(status_code=404, detail="Source audio file not found.")
+
+    return FileResponse(
+        path=source_path,
+        media_type=guess_media_type(source_path),
+        filename=source_path.name,
+        headers={"Accept-Ranges": "bytes"},
+    )
 
 
 @router.get("/sessions/{session_id}/stems/{stem_name}", response_model=None)
@@ -258,11 +564,16 @@ def get_stem_audio(session_id: str, stem_name: str) -> Response:
             detail=f"Stem `{stem_name}` is not available for session `{session_id}`.",
         )
 
-    stem_path = Path(".api-temp") / "sessions" / session_id / "stems" / f"{stem_name}.wav"
+    stem_path = resolve_session_dir(session_id) / "stems" / f"{stem_name}.wav"
     if not stem_path.exists():
         raise HTTPException(status_code=404, detail=f"Stem file not found: {stem_name}")
 
-    return FileResponse(path=stem_path, media_type="audio/wav", filename=stem_path.name)
+    return FileResponse(
+        path=stem_path,
+        media_type="audio/wav",
+        filename=stem_path.name,
+        headers={"Accept-Ranges": "bytes"},
+    )
 
 
 @router.post("/render-eq", response_model=None)
@@ -359,6 +670,7 @@ async def render_equalized_audio(
             processed_stems[source_stem_name] = target_audio
             processed = mix_stems(processed_stems)
         save_audio(output_path, processed, sample_rate)
+        enforce_temp_storage_limits()
 
         return FileResponse(
             path=output_path,
@@ -401,38 +713,36 @@ async def export_audio_mp3(
 
         rendered_audio = render_stem_settings_mix(stems, sample_rate, parsed_stem_settings)
         save_audio(wav_path, rendered_audio, sample_rate)
+        enforce_temp_storage_limits()
+        return ffmpeg_file_response(wav_path, mp3_path, "backend-render")
+    except HTTPException:
+        raise
+    except subprocess.CalledProcessError as error:  # pragma: no cover - local export path
+        raise HTTPException(
+            status_code=500,
+            detail=error.stderr.strip() or "ffmpeg failed during MP3 export.",
+        ) from error
+    except Exception as error:  # pragma: no cover - local export path
+        return JSONResponse({"error": str(error)}, status_code=500)
 
-        if shutil.which("ffmpeg") is None:
-            return FileResponse(
-                path=wav_path,
-                media_type="audio/wav",
-                filename=wav_path.name,
-                headers={"X-Export-Format": "wav"},
-            )
 
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-i",
-                str(wav_path),
-                "-codec:a",
-                "libmp3lame",
-                "-q:a",
-                "2",
-                str(mp3_path),
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+@router.post("/transcode-mp3", response_model=None)
+async def transcode_frontend_mix(
+    audio_file: UploadFile = File(...),
+    base_name: str = Form("audio-morph-live-mix"),
+) -> Response:
+    """Convert a frontend-rendered live mix into MP3, with WAV fallback."""
 
-        return FileResponse(
-            path=mp3_path,
-            media_type="audio/mpeg",
-            filename=mp3_path.name,
-            headers={"X-Export-Format": "mp3"},
-        )
+    try:
+        ensure_preview_dirs()
+        token = uuid4().hex
+        safe_base = safe_name(base_name or "audio-morph-live-mix")
+        wav_path = PREVIEW_RENDERS / f"{token}-{safe_base}.wav"
+        mp3_path = PREVIEW_RENDERS / f"{token}-{safe_base}.mp3"
+
+        wav_path.write_bytes(await audio_file.read())
+        enforce_temp_storage_limits()
+        return ffmpeg_file_response(wav_path, mp3_path, "frontend-live-mix")
     except HTTPException:
         raise
     except subprocess.CalledProcessError as error:  # pragma: no cover - local export path

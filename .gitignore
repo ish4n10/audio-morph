@@ -29,5 +29,10 @@ model_cache/
 *.mov
 *.webm
 
+!backend/demo-session/
+!backend/demo-session/**
+!backend/demo-session/**/*.wav
+!backend/demo-session/**/*.json
+
 .DS_Store
 Thumbs.db

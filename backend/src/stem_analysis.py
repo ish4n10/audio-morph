@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 from threading import Lock
 from typing import Any
 from uuid import uuid4
@@ -13,6 +14,9 @@ import numpy as np
 from .audio_io import load_audio, save_audio
 
 SESSIONS_ROOT = Path(".api-temp") / "sessions"
+DEMO_LIBRARY_ROOT = Path("demo-session")
+DEFAULT_DEMO_SOURCE_SESSION_ID = "9381283c93974896908a6f0fdaa01b5e"
+DEFAULT_DEMO_SESSION_ID = "default"
 MODEL_CACHE: dict[str, Any] = {}
 MODEL_CACHE_LOCK = Lock()
 STEM_OPTIONS = [
@@ -34,6 +38,41 @@ def create_analysis_session(file_name: str) -> tuple[str, Path, Path]:
     session_dir.mkdir(parents=True, exist_ok=True)
     stems_dir.mkdir(parents=True, exist_ok=True)
     return session_id, session_dir, session_dir / safe_name(file_name)
+
+
+def resolve_session_dir(session_id: str) -> Path:
+    """Resolve one session id to its directory, including the default demo alias."""
+
+    if session_id == DEFAULT_DEMO_SESSION_ID:
+        ensure_default_demo_session()
+    return SESSIONS_ROOT / session_id
+
+
+def ensure_default_demo_session() -> Path:
+    """Ensure the stable `default` demo session folder exists."""
+
+    demo_dir = SESSIONS_ROOT / DEFAULT_DEMO_SESSION_ID
+    if not demo_dir.exists():
+        source_dir = DEMO_LIBRARY_ROOT / DEFAULT_DEMO_SESSION_ID
+        if not source_dir.exists():
+            source_dir = SESSIONS_ROOT / DEFAULT_DEMO_SOURCE_SESSION_ID
+        if not source_dir.exists():
+            raise FileNotFoundError(
+                "Default demo assets were not found in the tracked demo library "
+                f"or legacy session `{DEFAULT_DEMO_SOURCE_SESSION_ID}`."
+            )
+
+        demo_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source_dir, demo_dir)
+
+    metadata_path = demo_dir / "analysis.json"
+    if metadata_path.exists():
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        source_name = str(metadata.get("source_name", "demo-track.wav"))
+        metadata["session_id"] = DEFAULT_DEMO_SESSION_ID
+        metadata["source_path"] = str(demo_dir / source_name)
+        metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return demo_dir
 
 
 def safe_name(name: str) -> str:
@@ -58,27 +97,44 @@ def analyze_uploaded_audio(
     for stem_name, stem_audio in stem_map.items():
         save_audio(stems_dir / f"{stem_name}.wav", stem_audio, sample_rate)
 
+    previous_metadata: dict[str, object] = {}
+    metadata_path = session_dir / "analysis.json"
+    if metadata_path.exists():
+        previous_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+
     metadata = {
+        **previous_metadata,
         "session_id": session_dir.name,
         "source_path": str(source_path),
+        "source_name": source_path.name,
         "sample_rate": sample_rate,
         "available_stems": sorted(stem_map.keys()),
         "stem_options": STEM_OPTIONS,
+        "status": "ready",
         "notes": {
             "synth": "Synth is approximated from Demucs `other` because the model has no dedicated synth stem."
         },
     }
-    (session_dir / "analysis.json").write_text(
+    metadata_path.write_text(
         json.dumps(metadata, indent=2),
         encoding="utf-8",
     )
     return metadata
 
 
+def write_analysis_metadata(session_dir: Path, metadata: dict[str, object]) -> None:
+    """Persist partial or complete session metadata."""
+
+    (session_dir / "analysis.json").write_text(
+        json.dumps(metadata, indent=2),
+        encoding="utf-8",
+    )
+
+
 def load_analysis_metadata(session_id: str) -> dict[str, object]:
     """Load a previously written session metadata file."""
 
-    metadata_path = SESSIONS_ROOT / session_id / "analysis.json"
+    metadata_path = resolve_session_dir(session_id) / "analysis.json"
     if not metadata_path.exists():
         raise FileNotFoundError(f"Analysis session not found: {session_id}")
     return json.loads(metadata_path.read_text(encoding="utf-8"))
@@ -88,7 +144,7 @@ def load_session_stems(session_id: str) -> tuple[dict[str, np.ndarray], int]:
     """Load separated stem files for a session."""
 
     metadata = load_analysis_metadata(session_id)
-    stems_dir = SESSIONS_ROOT / session_id / "stems"
+    stems_dir = resolve_session_dir(session_id) / "stems"
     sample_rate = int(metadata["sample_rate"])
     stems: dict[str, np.ndarray] = {}
 
