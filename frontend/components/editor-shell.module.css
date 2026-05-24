@@ -193,3 +193,51 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+@media (max-width: 767px) {
+  .waveBars {
+    gap: 2px;
+  }
+
+  .waveTall {
+    height: 112px;
+  }
+
+  .timelineRegion {
+    top: 0.45rem;
+    bottom: 0.45rem;
+    border-radius: 12px;
+  }
+
+  .timelineRegionLabel {
+    left: 0.35rem;
+    top: 0.3rem;
+    font-size: 0.56rem;
+    letter-spacing: 0.05em;
+  }
+
+  .curvePanel {
+    height: 145px;
+    padding: 0.85rem;
+  }
+
+  .curveTopLabel,
+  .curveBottomLabel,
+  .curveTimeLabel {
+    font-size: 0.65rem;
+  }
+
+  .eqColumn {
+    gap: 0.7rem;
+  }
+
+  .eqFader {
+    width: 42px;
+    height: 176px;
+  }
+
+  .eqThumb {
+    width: 18px;
+    height: 18px;
+  }
+}

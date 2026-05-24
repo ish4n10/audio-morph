@@ -64,13 +64,13 @@ export function EffectsSidebar({
 }: EffectsSidebarProps) {
   return (
     <section className="space-y-6">
-      <section className="rounded-[26px] border border-sand/80 bg-ivory/90 p-6 shadow-soft">
-        <div className="flex items-center justify-between gap-3">
+      <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Bass Boost</p>
-            <h3 className="mt-2 text-3xl font-semibold text-ink">Live Low Shelf</h3>
+            <h3 className="mt-2 text-2xl font-semibold text-ink sm:text-3xl">Live Low Shelf</h3>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={onResetControls}
@@ -144,14 +144,14 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-sand/80 bg-ivory/90 p-6 shadow-soft">
+      <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
         <div className="flex items-center gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-lilac-700">
             <AudioLines className="h-6 w-6" />
           </div>
           <div>
             <p className="text-sm uppercase tracking-[0.2em] text-muted/80">8D Audio</p>
-            <h3 className="mt-1 text-3xl font-semibold text-ink">Live Motion</h3>
+            <h3 className="mt-1 text-2xl font-semibold text-ink sm:text-3xl">Live Motion</h3>
           </div>
         </div>
 
@@ -209,14 +209,14 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-sand/80 bg-ivory/90 p-6 shadow-soft">
+      <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
         <div className="flex items-center gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-lilac-700">
             <AudioLines className="h-6 w-6" />
           </div>
           <div>
             <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Reverb</p>
-            <h3 className="mt-1 text-3xl font-semibold text-ink">Live Space</h3>
+            <h3 className="mt-1 text-2xl font-semibold text-ink sm:text-3xl">Live Space</h3>
           </div>
         </div>
 
@@ -258,18 +258,18 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-sand/80 bg-ivory/90 p-6 shadow-soft">
+      <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
         <div className="flex items-center gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-lilac-700">
             <SlidersHorizontal className="h-6 w-6" />
           </div>
           <div>
             <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Equalizer</p>
-            <h3 className="mt-1 text-3xl font-semibold text-ink">Live 7-Band EQ</h3>
+            <h3 className="mt-1 text-2xl font-semibold text-ink sm:text-3xl">Live 7-Band EQ</h3>
           </div>
         </div>
 
-        <div className="mt-8 grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4 xl:grid-cols-7">
+        <div className="mt-8 grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-4 sm:gap-x-6 xl:grid-cols-7">
           {EQ_BANDS.map((band, index) => (
             <div key={band} className={styles.eqColumn}>
               <span className={clsx(styles.eqValue, "text-base font-medium text-muted")}>

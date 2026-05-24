@@ -12,11 +12,11 @@ export function AudioEditorShell() {
   const { refs, state, actions } = useAudioEditorController();
 
   return (
-    <main className="min-h-screen p-6 lg:p-8">
+    <main className="min-h-screen p-3 sm:p-4 lg:p-8">
       <div
         className={clsx(
           styles.appShell,
-          "mx-auto max-w-[1400px] rounded-[30px] border border-sand/80 bg-ivory/90 p-6 shadow-panel backdrop-blur",
+          "mx-auto max-w-[1400px] rounded-[24px] border border-sand/80 bg-ivory/90 p-4 shadow-panel backdrop-blur sm:rounded-[30px] sm:p-5 lg:p-6",
         )}
       >
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_420px]">

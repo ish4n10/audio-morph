@@ -76,27 +76,27 @@ export function TrackWorkspace({
   onRemoveTimelineFilter,
 }: TrackWorkspaceProps) {
   return (
-    <section className="rounded-[26px] border border-sand/80 bg-ivory/90 p-6 shadow-soft">
+    <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-        <div>
+        <div className="min-w-0">
           <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Current Track</p>
-          <h2 className="mt-2 text-3xl font-semibold text-ink">{fileName}</h2>
-          <p className="mt-1 text-base text-muted">
+          <h2 className="mt-2 break-words text-2xl font-semibold text-ink sm:text-3xl">{fileName}</h2>
+          <p className="mt-1 text-sm text-muted sm:text-base">
             {formatTime(currentTime)} / {formatTime(duration)}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={onTogglePlayback}
             disabled={playbackMode === "original" ? !originalUrl || !isOriginalReady : !liveReady}
-            className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-lilac-600 text-ivory transition hover:bg-lilac-800 disabled:cursor-not-allowed disabled:bg-sand"
+            className="inline-flex h-14 w-14 items-center justify-center self-start rounded-full bg-lilac-600 text-ivory transition hover:bg-lilac-800 disabled:cursor-not-allowed disabled:bg-sand sm:h-16 sm:w-16"
           >
             {isPlaying ? <Pause className="h-7 w-7" /> : <Play className="h-7 w-7" />}
           </button>
 
-          <div className="min-w-[220px]">
+          <div className="w-full sm:min-w-[220px] sm:max-w-[260px]">
             <div className="mb-2 flex items-center justify-between text-sm uppercase tracking-[0.18em] text-muted/80">
               <span>Output Volume</span>
               <span>{volume}%</span>
@@ -113,7 +113,7 @@ export function TrackWorkspace({
         </div>
       </div>
 
-      <div className="mt-5 flex flex-wrap gap-3">
+      <div className="mt-5 grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
         <button
           type="button"
           onClick={() => onSwitchPlaybackMode("original")}
@@ -142,7 +142,7 @@ export function TrackWorkspace({
         </button>
       </div>
 
-      <div className="mt-6 rounded-[24px] border border-sand/80 bg-cream/85 p-5">
+      <div className="mt-6 rounded-[20px] border border-sand/80 bg-cream/85 p-3 sm:rounded-[24px] sm:p-5">
         <div
           ref={waveformPanelRef}
           className={styles.wavePanel}
@@ -230,12 +230,12 @@ export function TrackWorkspace({
               onChange={(event) => onTimelineEndChange(Number(event.target.value))}
             />
           </label>
-          <div className="flex items-end">
+          <div className="flex items-end md:items-end">
             <button
               type="button"
               onClick={onAddTimelineFilter}
               disabled={liveControlsDisabled}
-              className="inline-flex w-full items-center justify-center rounded-2xl border border-sand px-4 py-3 text-sm font-medium text-lilac-800 transition hover:bg-mint disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-[48px] w-full items-center justify-center rounded-2xl border border-sand px-4 py-3 text-sm font-medium text-lilac-800 transition hover:bg-mint disabled:cursor-not-allowed disabled:opacity-50"
             >
               Save Region Preset
             </button>
@@ -258,8 +258,8 @@ export function TrackWorkspace({
         </p>
       ) : null}
       {timelineFilters.length > 0 ? (
-        <section className="mt-4 rounded-[24px] border border-sand/80 bg-ivory/90 p-5 shadow-soft">
-          <div className="flex items-center justify-between">
+        <section className="mt-4 rounded-[20px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[24px] sm:p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Timeline Presets</p>
               <h3 className="mt-1 text-2xl font-semibold text-ink">
@@ -270,7 +270,7 @@ export function TrackWorkspace({
               <button
                 type="button"
                 onClick={() => onRemoveTimelineFilter(selectedTimelineFilter.id)}
-                className="rounded-2xl border border-red-200 px-4 py-3 text-sm font-medium text-red-600 transition hover:bg-red-50"
+                className="rounded-2xl border border-red-200 px-4 py-3 text-sm font-medium text-red-600 transition hover:bg-red-50 sm:self-auto"
               >
                 Remove Selected
               </button>
@@ -286,7 +286,7 @@ export function TrackWorkspace({
                   type="button"
                   onClick={() => onLoadTimelineFilter(region)}
                   className={clsx(
-                    "flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition",
+                    "flex w-full flex-col items-start gap-3 rounded-2xl border px-4 py-3 text-left transition sm:flex-row sm:items-center sm:justify-between",
                     isSelected
                       ? "border-lilac-300 bg-mint"
                       : "border-sand bg-ivory hover:bg-cream",
@@ -308,7 +308,7 @@ export function TrackWorkspace({
                       </div>
                     </div>
                   </div>
-                  <div className="text-right text-sm text-muted">
+                  <div className="text-left text-sm text-muted sm:text-right">
                     <div>
                       {region.bass_gain_db > 0 ? `+${region.bass_gain_db}` : region.bass_gain_db} dB
                       {" "}bass
