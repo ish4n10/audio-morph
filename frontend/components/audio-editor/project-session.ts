@@ -11,6 +11,7 @@ export async function prepareAnalyzedSession(
   payload: AnalyzeUploadResponse,
   cacheKey: string,
   volume: number,
+  onProgress?: (message: string) => void,
 ) {
   const nextStemOptions = payload.stem_options?.length
     ? payload.stem_options
@@ -18,7 +19,7 @@ export async function prepareAnalyzedSession(
   const cachedSettings = loadCachedStemSettings(cacheKey);
   const normalizedSettings = normalizeStemSettings(nextStemOptions, cachedSettings);
 
-  const liveEngine = await createLiveStemEngine(payload.stem_urls ?? {});
+  const liveEngine = await createLiveStemEngine(payload.stem_urls ?? {}, onProgress);
   liveEngine.masterGain.gain.value = volume / 100;
   applyAllLiveSettingsToEngine(liveEngine, normalizedSettings);
 

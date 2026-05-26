@@ -31,7 +31,7 @@ async function fetchAndDecodeAudioBuffer(
   }
 
   const arrayBuffer = await response.arrayBuffer();
-  return context.decodeAudioData(arrayBuffer.slice(0));
+  return context.decodeAudioData(arrayBuffer);
 }
 
 export function createImpulseResponse(
@@ -474,7 +474,10 @@ export function resyncStemDrift(
   return false;
 }
 
-export async function createLiveStemEngine(stemUrls: Record<string, string>) {
+export async function createLiveStemEngine(
+  stemUrls: Record<string, string>,
+  onProgress?: (message: string) => void,
+) {
   const entries = Object.entries(stemUrls);
   if (entries.length === 0) {
     throw new Error("The backend analysis did not return any playable stems.");
@@ -491,34 +494,33 @@ export async function createLiveStemEngine(stemUrls: Record<string, string>) {
     createImpulseResponse(context, DEFAULT_REVERB_DECAY),
   );
 
-  const stemEntries = await Promise.all(
-    entries.map(async ([stemName, relativeUrl]) => {
-      const url = new URL(relativeUrl, BACKEND_URL).toString();
-      const buffer = await fetchAndDecodeAudioBuffer(context, stemName, url);
-      const chain = createEffectChain(
-        context,
-        masterChain.input,
-        createImpulseResponse(context, DEFAULT_REVERB_DECAY),
-      );
+  const stemEntries: Array<readonly [string, StemChannel]> = [];
+  let maxDuration = 0;
 
-      return [
-        stemName,
-        {
-          name: stemName,
-          url,
-          buffer,
-          source: null,
-          chain,
-        } satisfies StemChannel,
-      ] as const;
-    }),
-  );
+  for (const [index, [stemName, relativeUrl]] of entries.entries()) {
+    onProgress?.(`Loading editable layer ${index + 1} of ${entries.length}: ${stemName}.`);
+    const url = new URL(relativeUrl, BACKEND_URL).toString();
+    const buffer = await fetchAndDecodeAudioBuffer(context, stemName, url);
+    const chain = createEffectChain(
+      context,
+      masterChain.input,
+      createImpulseResponse(context, DEFAULT_REVERB_DECAY),
+    );
+
+    stemEntries.push([
+      stemName,
+      {
+        name: stemName,
+        url,
+        buffer,
+        source: null,
+        chain,
+      } satisfies StemChannel,
+    ] as const);
+    maxDuration = Math.max(maxDuration, buffer.duration);
+  }
 
   const stems = Object.fromEntries(stemEntries) as Record<string, StemChannel>;
-  const maxDuration = stemEntries.reduce(
-    (currentMax, [, channel]) => Math.max(currentMax, channel.buffer.duration),
-    0,
-  );
 
   await context.suspend();
 

@@ -19,6 +19,7 @@ type DemoCallbacks = {
   setProcessingError: (value: string | null) => void;
   setStatusText: (value: string) => void;
   setLiveEngine: (value: LiveStemEngine) => void;
+  setProgressStatusText?: (value: string) => void;
 };
 
 export async function bootstrapDemoSession(
@@ -30,15 +31,30 @@ export async function bootstrapDemoSession(
     return;
   }
 
-  const prepared = await prepareAnalyzedSession(payload, DEMO_PROJECT_CACHE_KEY, volume);
   callbacks.setProjectCacheKey(DEMO_PROJECT_CACHE_KEY);
   callbacks.setSessionId(payload.session_id);
   callbacks.setOriginalUrl(new URL(payload.source_audio_url, BACKEND_URL).toString());
   callbacks.setFileName(payload.source_name || "Audio Morph Demo Track");
   callbacks.setPlaybackMode("original");
-  callbacks.setStemOptions(prepared.nextStemOptions);
+  callbacks.setStemOptions(
+    payload.stem_options?.length
+      ? payload.stem_options
+      : [{ value: "full_mix", label: "Full Mix" }],
+  );
   callbacks.setSelectedStem("full_mix");
+  callbacks.setProcessingError(null);
+  callbacks.setStatusText(
+    "A demo track is loading so you can try the filters immediately.",
+  );
+
+  const prepared = await prepareAnalyzedSession(
+    payload,
+    DEMO_PROJECT_CACHE_KEY,
+    volume,
+    callbacks.setProgressStatusText,
+  );
   callbacks.setStemSettingsByTarget(prepared.normalizedSettings);
+  callbacks.setStemOptions(prepared.nextStemOptions);
   callbacks.setLiveEngine(prepared.liveEngine);
   callbacks.setLiveReady(true);
   callbacks.setProcessingError(null);
@@ -51,6 +67,7 @@ export async function uploadAndAnalyzeTrack(
   file: File,
   cacheKey: string,
   volume: number,
+  onProgress?: (message: string) => void,
 ) {
   const formData = new FormData();
   formData.append("file", file);
@@ -72,7 +89,7 @@ export async function uploadAndAnalyzeTrack(
   }
 
   const hydratedPayload = await fetchAnalyzedSession(payload.session_id);
-  const prepared = await prepareAnalyzedSession(hydratedPayload, cacheKey, volume);
+  const prepared = await prepareAnalyzedSession(hydratedPayload, cacheKey, volume, onProgress);
   return { payload: hydratedPayload, prepared };
 }
 
@@ -98,6 +115,7 @@ export async function analyzePreparedLinkSession(
   sessionId: string,
   cacheKey: string,
   volume: number,
+  onProgress?: (message: string) => void,
 ) {
   const formData = new FormData();
   formData.append("session_id", sessionId);
@@ -115,7 +133,7 @@ export async function analyzePreparedLinkSession(
 
   const payload = (await response.json()) as AnalyzeUploadResponse;
   const hydratedPayload = await fetchAnalyzedSession(sessionId);
-  const prepared = await prepareAnalyzedSession(hydratedPayload, cacheKey, volume);
+  const prepared = await prepareAnalyzedSession(hydratedPayload, cacheKey, volume, onProgress);
   return { payload: hydratedPayload, prepared };
 }
 

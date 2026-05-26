@@ -91,6 +91,7 @@ export function useProjectLifecycle(params: LifecycleParams) {
           setLiveReady: (value) => params.setLiveReady(value),
           setProcessingError: (value) => params.setProcessingError(value),
           setStatusText: (value) => params.setStatusText(value),
+          setProgressStatusText: (value) => params.setStatusText(value),
           setLiveEngine: (value) => {
             params.liveEngineRef.current = value;
           },
@@ -98,8 +99,15 @@ export function useProjectLifecycle(params: LifecycleParams) {
         if (!cancelled && !params.userProjectStartedRef.current) {
           params.demoBootstrappedRef.current = true;
         }
-      } catch {
-        // Ignore unavailable demo session.
+      } catch (error) {
+        if (!cancelled && !params.userProjectStartedRef.current) {
+          params.setProcessingError(
+            error instanceof Error ? error.message : "The demo track could not be prepared.",
+          );
+          params.setStatusText(
+            "The demo track could not finish loading. You can still upload your own track.",
+          );
+        }
       }
     };
 
@@ -136,7 +144,12 @@ export function useProjectLifecycle(params: LifecycleParams) {
     );
 
     try {
-      const { payload, prepared } = await uploadAndAnalyzeTrack(file, cacheKey, params.volume);
+      const { payload, prepared } = await uploadAndAnalyzeTrack(
+        file,
+        cacheKey,
+        params.volume,
+        (message) => params.setStatusText(message),
+      );
       params.setSessionId(payload.session_id);
       params.setStemOptions(prepared.nextStemOptions);
       params.setStemSettingsByTarget(prepared.normalizedSettings);
@@ -162,6 +175,7 @@ export function useProjectLifecycle(params: LifecycleParams) {
         sessionIdToAnalyze,
         cacheKey,
         params.volume,
+        (message) => params.setStatusText(message),
       );
       params.setStemOptions(prepared.nextStemOptions);
       params.setStemSettingsByTarget(prepared.normalizedSettings);
