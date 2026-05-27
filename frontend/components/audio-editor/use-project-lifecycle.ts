@@ -16,6 +16,7 @@ import {
   createEmptyStemSettings,
   downloadSourceLink,
   exportCurrentMix,
+  loadLiveMixEngine,
   uploadAndAnalyzeTrack,
 } from "./session-actions";
 import { createBrowserCacheKey } from "./settings";
@@ -49,6 +50,7 @@ type LifecycleParams = {
   setDuration: (value: number) => void;
   setLiveReady: (value: boolean) => void;
   setIsAnalyzing: (value: boolean) => void;
+  setIsPreparingLiveMix: (value: boolean) => void;
   setIsExporting: (value: boolean) => void;
   setProcessingError: (value: string | null) => void;
   setStatusText: (value: string) => void;
@@ -78,7 +80,7 @@ export function useProjectLifecycle(params: LifecycleParams) {
     let cancelled = false;
     const loadDemoSession = async () => {
       try {
-        await bootstrapDemoSession(params.volume, {
+        const result = await bootstrapDemoSession(params.volume, {
           setProjectCacheKey: (value) => params.setProjectCacheKey(value),
           setSessionId: (value) => params.setSessionId(value),
           setOriginalUrl: (value) => params.setOriginalUrl(value),
@@ -88,14 +90,16 @@ export function useProjectLifecycle(params: LifecycleParams) {
             params.setStemOptions(value ?? [{ value: "full_mix", label: "Full Mix" }]),
           setSelectedStem: (value) => params.setSelectedStem(value),
           setStemSettingsByTarget: (value) => params.setStemSettingsByTarget(value),
-          setLiveReady: (value) => params.setLiveReady(value),
           setProcessingError: (value) => params.setProcessingError(value),
           setStatusText: (value) => params.setStatusText(value),
-          setProgressStatusText: (value) => params.setStatusText(value),
-          setLiveEngine: (value) => {
-            params.liveEngineRef.current = value;
-          },
         });
+        if (!cancelled && !params.userProjectStartedRef.current && result) {
+          void prepareSpecificLiveMix(
+            result.payload.session_id,
+            result.prepared.normalizedSettings,
+            "Preparing demo editable layers in the background...",
+          );
+        }
         if (!cancelled && !params.userProjectStartedRef.current) {
           params.demoBootstrappedRef.current = true;
         }
@@ -144,20 +148,17 @@ export function useProjectLifecycle(params: LifecycleParams) {
     );
 
     try {
-      const { payload, prepared } = await uploadAndAnalyzeTrack(
-        file,
-        cacheKey,
-        params.volume,
-        (message) => params.setStatusText(message),
-      );
+      const { payload, prepared } = await uploadAndAnalyzeTrack(file, cacheKey);
       params.setSessionId(payload.session_id);
       params.setStemOptions(prepared.nextStemOptions);
       params.setStemSettingsByTarget(prepared.normalizedSettings);
-      params.liveEngineRef.current = prepared.liveEngine;
-      params.setLiveReady(true);
-      params.setPlaybackMode("live_stems");
       params.setStatusText(
-        "Layers are ready. Each one keeps its own sound settings, so you can tune vocals, switch to drums, and come back without losing anything.",
+        "Track is ready. Original playback is instant, and editable layers are preparing in the background.",
+      );
+      void prepareSpecificLiveMix(
+        payload.session_id,
+        prepared.normalizedSettings,
+        "Preparing editable layers in the background...",
       );
     } catch (error) {
       params.setProcessingError(
@@ -171,18 +172,16 @@ export function useProjectLifecycle(params: LifecycleParams) {
 
   const analyzeLinkSession = async (sessionIdToAnalyze: string, cacheKey: string) => {
     try {
-      const { prepared } = await analyzePreparedLinkSession(
-        sessionIdToAnalyze,
-        cacheKey,
-        params.volume,
-        (message) => params.setStatusText(message),
-      );
+      const { payload, prepared } = await analyzePreparedLinkSession(sessionIdToAnalyze, cacheKey);
       params.setStemOptions(prepared.nextStemOptions);
       params.setStemSettingsByTarget(prepared.normalizedSettings);
-      params.liveEngineRef.current = prepared.liveEngine;
-      params.setLiveReady(true);
       params.setStatusText(
-        "Layers are ready. You can keep listening to the original or switch to Live Mix whenever you want.",
+        "The source track is ready. Editable layers are preparing in the background.",
+      );
+      void prepareSpecificLiveMix(
+        payload.session_id,
+        prepared.normalizedSettings,
+        "Preparing editable layers in the background...",
       );
     } catch (error) {
       params.setProcessingError(
@@ -294,10 +293,64 @@ export function useProjectLifecycle(params: LifecycleParams) {
     }
   };
 
+  const prepareLiveMix = async () => {
+    return prepareSpecificLiveMix(
+      params.sessionId,
+      params.stemSettingsByTarget,
+      "Preparing editable layers for Live Mix...",
+    );
+  };
+
+  const prepareSpecificLiveMix = async (
+    targetSessionId: string | null,
+    settingsByStem: Record<string, StemUiSettings>,
+    initialStatusText: string,
+  ) => {
+    if (!targetSessionId) {
+      params.setProcessingError("Upload a track and wait for it to finish preparing first.");
+      return false;
+    }
+
+    if (params.liveReady && params.liveEngineRef.current && params.sessionId === targetSessionId) {
+      return true;
+    }
+
+    params.setIsPreparingLiveMix(true);
+    params.setProcessingError(null);
+    params.setStatusText(initialStatusText);
+
+    try {
+      const { liveEngine } = await loadLiveMixEngine(
+        targetSessionId,
+        params.volume,
+        settingsByStem,
+        (message) => params.setStatusText(message),
+      );
+      if (params.liveEngineRef.current && params.liveEngineRef.current !== liveEngine) {
+        params.liveEngineRef.current.dispose();
+      }
+      params.liveEngineRef.current = liveEngine;
+      params.setLiveReady(true);
+      params.setStatusText(
+        "Live Mix is ready. Each layer keeps its own sound settings while you switch between them.",
+      );
+      return true;
+    } catch (error) {
+      params.setProcessingError(
+        error instanceof Error ? error.message : "The editable layers could not be prepared.",
+      );
+      params.setStatusText("Could not prepare Live Mix.");
+      return false;
+    } finally {
+      params.setIsPreparingLiveMix(false);
+    }
+  };
+
   return {
     triggerUpload,
     onSongSelected,
     analyzeSourceLink,
     exportWav,
+    prepareLiveMix,
   };
 }

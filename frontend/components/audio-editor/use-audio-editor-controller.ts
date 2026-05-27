@@ -71,6 +71,7 @@ export function useAudioEditorController() {
   const [timelineFilters, setTimelineFilters] = useState<TimelineFilter[]>([]);
   const [selectedTimelineId, setSelectedTimelineId] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isPreparingLiveMix, setIsPreparingLiveMix] = useState(false);
   const [liveReady, setLiveReady] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [bassGain, setBassGain] = useState(createDefaultStemUiSettings().bassGain);
@@ -90,7 +91,7 @@ export function useAudioEditorController() {
   const waveformBars = useMemo(() => createWaveformBars(), []);
   const eightDCurve = useMemo(() => createEightDCurve(eightDSpeed, eightDDepth), [eightDSpeed, eightDDepth]);
   const selectedTimelineFilter = timelineFilters.find((region) => region.id === selectedTimelineId) ?? null;
-  const liveControlsDisabled = isAnalyzing || !liveReady;
+  const liveControlsDisabled = isAnalyzing || isPreparingLiveMix || !liveReady;
   const selectedStemSettings =
     stemSettingsByTarget[selectedStem] ?? createDefaultStemUiSettings();
 
@@ -259,10 +260,10 @@ export function useAudioEditorController() {
   }, [stemSettingsByTarget]);
 
   useEffect(() => {
-    if (sessionId) {
+    if (sessionId && liveReady) {
       setStatusText(`Live profiles are cached in this browser for ${fileName}. ${selectedStem.replace("_", " ")} now has its own settings and the other layers keep theirs.`);
     }
-  }, [fileName, selectedStem, sessionId]);
+  }, [fileName, selectedStem, sessionId, liveReady]);
 
   const pauseCurrentMode = () => {
     if (playbackMode === "original") {
@@ -301,6 +302,7 @@ export function useAudioEditorController() {
     setDuration,
     setLiveReady,
     setIsAnalyzing,
+    setIsPreparingLiveMix,
     setIsExporting,
     setProcessingError,
     setStatusText,
@@ -604,17 +606,27 @@ export function useAudioEditorController() {
   };
 
   const switchPlaybackMode = (nextMode: "original" | "live_stems") => {
-    if (nextMode === playbackMode) {
-      return;
-    }
-    pauseCurrentMode();
-    if (nextMode === "original" && audioRef.current) {
-      seekAudioElement(audioRef.current, currentTimeRef.current);
-    }
-    if (nextMode === "live_stems" && liveEngineRef.current) {
-      syncStemTimes(liveEngineRef.current, currentTimeRef.current, true);
-    }
-    setPlaybackMode(nextMode);
+    void (async () => {
+      if (nextMode === playbackMode) {
+        return;
+      }
+
+      if (nextMode === "live_stems" && !liveReady) {
+        const prepared = await projectLifecycle.prepareLiveMix();
+        if (!prepared) {
+          return;
+        }
+      }
+
+      pauseCurrentMode();
+      if (nextMode === "original" && audioRef.current) {
+        seekAudioElement(audioRef.current, currentTimeRef.current);
+      }
+      if (nextMode === "live_stems" && liveEngineRef.current) {
+        syncStemTimes(liveEngineRef.current, currentTimeRef.current, true);
+      }
+      setPlaybackMode(nextMode);
+    })();
   };
 
   const startEqDrag = (index: number, event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -689,6 +701,7 @@ export function useAudioEditorController() {
       selectedTimelineId,
       selectedTimelineFilter,
       isAnalyzing,
+      isPreparingLiveMix,
       liveReady,
       isExporting,
       bassGain,

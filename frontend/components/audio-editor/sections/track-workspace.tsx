@@ -19,6 +19,8 @@ type TrackWorkspaceProps = {
   originalUrl: string | null;
   isOriginalReady: boolean;
   liveReady: boolean;
+  canPrepareLiveMix: boolean;
+  isPreparingLiveMix: boolean;
   playbackMode: "original" | "live_stems";
   waveformBars: number[];
   timelineFilters: TimelineFilter[];
@@ -52,6 +54,8 @@ export function TrackWorkspace({
   originalUrl,
   isOriginalReady,
   liveReady,
+  canPrepareLiveMix,
+  isPreparingLiveMix,
   playbackMode,
   waveformBars,
   timelineFilters,
@@ -130,7 +134,7 @@ export function TrackWorkspace({
         <button
           type="button"
           onClick={() => onSwitchPlaybackMode("live_stems")}
-          disabled={!liveReady}
+          disabled={!canPrepareLiveMix || isPreparingLiveMix}
           className={clsx(
             "rounded-2xl border px-4 py-3 text-sm font-medium transition",
             playbackMode === "live_stems"
@@ -138,7 +142,7 @@ export function TrackWorkspace({
               : "border-sand text-muted hover:bg-cream disabled:opacity-50",
           )}
         >
-          Live Mix
+          {isPreparingLiveMix ? "Loading Live Mix..." : "Live Mix"}
         </button>
       </div>
 

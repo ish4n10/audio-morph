@@ -113,7 +113,12 @@ def analyze_uploaded_audio(
     stem_map = stems["stems"]
 
     for stem_name, stem_audio in stem_map.items():
-        save_audio(stems_dir / f"{stem_name}.wav", stem_audio, sample_rate)
+        save_audio(
+            stems_dir / f"{stem_name}.wav",
+            stem_audio,
+            sample_rate,
+            subtype="PCM_16",
+        )
 
     previous_metadata: dict[str, object] = {}
     metadata_path = session_dir / "analysis.json"

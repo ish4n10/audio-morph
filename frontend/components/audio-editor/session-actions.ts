@@ -2,7 +2,7 @@
 
 import { BACKEND_URL, DEMO_PROJECT_CACHE_KEY } from "./constants";
 import { renderFrontendLiveMixBlob } from "./export-live-mix";
-import { prepareAnalyzedSession } from "./project-session";
+import { prepareAnalyzedSessionState, prepareLiveEngine } from "./project-session";
 import { createDefaultStemUiSettings } from "./settings";
 import type { AnalyzeUploadResponse, LiveStemEngine, StemUiSettings } from "./types";
 
@@ -15,11 +15,8 @@ type DemoCallbacks = {
   setStemOptions: (value: AnalyzeUploadResponse["stem_options"]) => void;
   setSelectedStem: (value: string) => void;
   setStemSettingsByTarget: (value: Record<string, StemUiSettings>) => void;
-  setLiveReady: (value: boolean) => void;
   setProcessingError: (value: string | null) => void;
   setStatusText: (value: string) => void;
-  setLiveEngine: (value: LiveStemEngine) => void;
-  setProgressStatusText?: (value: string) => void;
 };
 
 export async function bootstrapDemoSession(
@@ -47,27 +44,20 @@ export async function bootstrapDemoSession(
     "A demo track is loading so you can try the filters immediately.",
   );
 
-  const prepared = await prepareAnalyzedSession(
-    payload,
-    DEMO_PROJECT_CACHE_KEY,
-    volume,
-    callbacks.setProgressStatusText,
-  );
+  const prepared = prepareAnalyzedSessionState(payload, DEMO_PROJECT_CACHE_KEY);
   callbacks.setStemSettingsByTarget(prepared.normalizedSettings);
   callbacks.setStemOptions(prepared.nextStemOptions);
-  callbacks.setLiveEngine(prepared.liveEngine);
-  callbacks.setLiveReady(true);
   callbacks.setProcessingError(null);
   callbacks.setStatusText(
-    "A demo track is loaded so you can try the filters immediately. Upload your own track anytime.",
+    "A demo track is loaded so you can try the filters immediately. Editable layers are preparing in the background.",
   );
+
+  return { payload, prepared };
 }
 
 export async function uploadAndAnalyzeTrack(
   file: File,
   cacheKey: string,
-  volume: number,
-  onProgress?: (message: string) => void,
 ) {
   const formData = new FormData();
   formData.append("file", file);
@@ -89,7 +79,7 @@ export async function uploadAndAnalyzeTrack(
   }
 
   const hydratedPayload = await fetchAnalyzedSession(payload.session_id);
-  const prepared = await prepareAnalyzedSession(hydratedPayload, cacheKey, volume, onProgress);
+  const prepared = prepareAnalyzedSessionState(hydratedPayload, cacheKey);
   return { payload: hydratedPayload, prepared };
 }
 
@@ -114,8 +104,6 @@ export async function downloadSourceLink(sourceLink: string) {
 export async function analyzePreparedLinkSession(
   sessionId: string,
   cacheKey: string,
-  volume: number,
-  onProgress?: (message: string) => void,
 ) {
   const formData = new FormData();
   formData.append("session_id", sessionId);
@@ -133,8 +121,24 @@ export async function analyzePreparedLinkSession(
 
   const payload = (await response.json()) as AnalyzeUploadResponse;
   const hydratedPayload = await fetchAnalyzedSession(sessionId);
-  const prepared = await prepareAnalyzedSession(hydratedPayload, cacheKey, volume, onProgress);
+  const prepared = prepareAnalyzedSessionState(hydratedPayload, cacheKey);
   return { payload: hydratedPayload, prepared };
+}
+
+export async function loadLiveMixEngine(
+  sessionId: string,
+  volume: number,
+  settingsByStem: Record<string, StemUiSettings>,
+  onProgress?: (message: string) => void,
+) {
+  const hydratedPayload = await fetchAnalyzedSession(sessionId);
+  const liveEngine = await prepareLiveEngine(
+    hydratedPayload,
+    volume,
+    settingsByStem,
+    onProgress,
+  );
+  return { payload: hydratedPayload, liveEngine };
 }
 
 async function fetchAnalyzedSession(sessionId: string) {

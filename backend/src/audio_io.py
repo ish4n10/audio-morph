@@ -34,11 +34,17 @@ def load_audio(
     return audio.T.astype(np.float32), loaded_sr
 
 
-def save_audio(path: Path, audio: np.ndarray, sample_rate: int) -> None:
-    """Write audio as float WAV/FLAC/etc while preserving current levels."""
+def save_audio(
+    path: Path,
+    audio: np.ndarray,
+    sample_rate: int,
+    *,
+    subtype: str = "FLOAT",
+) -> None:
+    """Write audio while preserving current levels or using a requested subtype."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(path), audio.astype(np.float32), sample_rate, subtype="FLOAT")
+    sf.write(str(path), audio.astype(np.float32), sample_rate, subtype=subtype)
 
 
 def ensure_mono(audio: np.ndarray) -> np.ndarray:
@@ -64,4 +70,3 @@ def safe_normalize(audio: np.ndarray, ceiling: float = 0.98) -> np.ndarray:
     if peak > 1.0:
         audio = audio / peak * ceiling
     return audio.astype(np.float32, copy=False)
-

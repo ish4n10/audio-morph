@@ -43,6 +43,8 @@ export function AudioEditorShell() {
               originalUrl={state.originalUrl}
               isOriginalReady={state.isOriginalReady}
               liveReady={state.liveReady}
+              canPrepareLiveMix={Boolean(state.sessionId)}
+              isPreparingLiveMix={state.isPreparingLiveMix}
               playbackMode={state.playbackMode}
               waveformBars={state.waveformBars}
               timelineFilters={state.timelineFilters}
