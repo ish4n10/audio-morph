@@ -20,7 +20,16 @@ from src.config import (
     DEFAULT_REVERB_MIX,
 )
 from src.effects import apply_8d, apply_bass_boost, apply_equalizer, apply_reverb
-from src.link_import import download_audio_from_link, get_ffmpeg_location
+from src.link_import import (
+    download_audio_from_link,
+    estimate_link_source_size_bytes,
+    get_ffmpeg_location,
+)
+from src.runtime_limits import (
+    BusyError,
+    acquire_analysis_slot,
+    acquire_download_slot,
+)
 from src.stem_analysis import (
     DEFAULT_DEMO_SESSION_ID,
     DEFAULT_DEMO_SOURCE_SESSION_ID,
@@ -42,6 +51,16 @@ PREVIEW_UPLOADS = PREVIEW_ROOT / "uploads"
 PREVIEW_RENDERS = PREVIEW_ROOT / "renders"
 PREVIEW_SESSIONS = PREVIEW_ROOT / "sessions"
 DEFAULT_TEMP_DIR_LIMIT_BYTES = int(os.getenv("AUDIO_MORPH_TEMP_LIMIT_BYTES", str(100 * 1024 * 1024)))
+DEFAULT_STORAGE_CAP_BYTES = int(
+    os.getenv("AUDIO_MORPH_STORAGE_CAP_BYTES", str(50 * 1024 * 1024 * 1024))
+)
+DEFAULT_SOURCE_FILE_LIMIT_BYTES = int(
+    os.getenv("AUDIO_MORPH_MAX_SOURCE_FILE_BYTES", str(1024 * 1024 * 1024))
+)
+DEFAULT_ANALYSIS_STORAGE_MULTIPLIER = max(
+    1.0, float(os.getenv("AUDIO_MORPH_ANALYSIS_STORAGE_MULTIPLIER", "6.0"))
+)
+UPLOAD_STREAM_CHUNK_BYTES = 1024 * 1024
 PROTECTED_DEMO_SESSION_IDS = {
     DEFAULT_DEMO_SESSION_ID,
     DEFAULT_DEMO_SOURCE_SESSION_ID,
@@ -61,6 +80,18 @@ def ensure_preview_dirs() -> None:
     enforce_temp_storage_limits()
 
 
+def format_bytes(value: int) -> str:
+    """Format a byte count into a short human-readable string."""
+
+    units = ("B", "KB", "MB", "GB", "TB")
+    size = float(max(0, value))
+    unit_index = 0
+    while size >= 1024.0 and unit_index < len(units) - 1:
+        size /= 1024.0
+        unit_index += 1
+    return f"{size:.1f} {units[unit_index]}"
+
+
 def path_size_bytes(path: Path) -> int:
     """Measure one file or directory recursively."""
 
@@ -73,6 +104,12 @@ def path_size_bytes(path: Path) -> int:
         for child in path.rglob("*")
         if child.is_file()
     )
+
+
+def preview_root_size_bytes() -> int:
+    """Measure the current temp footprint used by this backend."""
+
+    return path_size_bytes(PREVIEW_ROOT)
 
 
 def enforce_directory_limit(
@@ -122,6 +159,74 @@ def enforce_temp_storage_limits(protected_session_ids: set[str] | None = None) -
         DEFAULT_TEMP_DIR_LIMIT_BYTES,
         protected_names=protected_sessions,
     )
+
+
+def reject_if_source_too_large(source_size_bytes: int, context_label: str) -> None:
+    """Reject one source file when it exceeds the configured per-file limit."""
+
+    if source_size_bytes <= DEFAULT_SOURCE_FILE_LIMIT_BYTES:
+        return
+
+    raise HTTPException(
+        status_code=413,
+        detail=(
+            f"{context_label} is too large for this backend. "
+            f"Maximum allowed size is {format_bytes(DEFAULT_SOURCE_FILE_LIMIT_BYTES)}, "
+            f"but received about {format_bytes(source_size_bytes)}."
+        ),
+    )
+
+
+def reject_if_storage_budget_exceeded(
+    source_size_bytes: int,
+    context_label: str,
+    *,
+    multiplier: float = DEFAULT_ANALYSIS_STORAGE_MULTIPLIER,
+) -> None:
+    """Reject work that would exceed the configured backend storage budget."""
+
+    current_usage = preview_root_size_bytes()
+    projected_required = int(max(1, source_size_bytes) * max(1.0, multiplier))
+    if current_usage + projected_required <= DEFAULT_STORAGE_CAP_BYTES:
+        return
+
+    remaining_budget = max(0, DEFAULT_STORAGE_CAP_BYTES - current_usage)
+    raise HTTPException(
+        status_code=413,
+        detail=(
+            f"{context_label} would exceed this backend's storage budget. "
+            f"Available temp space is about {format_bytes(remaining_budget)}, "
+            f"but this job may require about {format_bytes(projected_required)} "
+            "after download, separation, and temporary renders."
+        ),
+    )
+
+
+async def persist_upload_with_limits(file: UploadFile, destination: Path) -> int:
+    """Stream one uploaded file to disk while enforcing backend size limits."""
+
+    total_bytes = 0
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with destination.open("wb") as handle:
+            while True:
+                chunk = await file.read(UPLOAD_STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                reject_if_source_too_large(total_bytes, "This upload")
+                handle.write(chunk)
+    except Exception:
+        try:
+            destination.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+    finally:
+        await file.close()
+
+    reject_if_storage_budget_exceeded(total_bytes, "This upload")
+    return total_bytes
 
 
 def safe_name(name: str) -> str:
@@ -424,23 +529,34 @@ async def analyze_upload(
 ) -> dict[str, object]:
     """Upload one file, analyze stems once, and return selectable stem options."""
 
+    session_dir: Path | None = None
     try:
         ensure_preview_dirs()
         source_name = file.filename or "uploaded_song.wav"
         session_id, session_dir, source_path = create_analysis_session(source_name)
-        upload_bytes = await file.read()
-        source_path.write_bytes(upload_bytes)
-        metadata = analyze_uploaded_audio(
-            source_path=source_path,
-            session_dir=session_dir,
-            stems_dir=session_dir / "stems",
-            model_name=model_name,
-            device=device,
-        )
+        await persist_upload_with_limits(file, source_path)
+        with acquire_analysis_slot():
+            metadata = analyze_uploaded_audio(
+                source_path=source_path,
+                session_dir=session_dir,
+                stems_dir=session_dir / "stems",
+                model_name=model_name,
+                device=device,
+            )
         session_id = str(metadata["session_id"])
         enforce_temp_storage_limits({session_id})
         return hydrate_session_payload(session_id, metadata)
+    except HTTPException:
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        raise
+    except BusyError as error:
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        return JSONResponse({"error": str(error)}, status_code=429)
     except Exception as error:  # pragma: no cover - local analysis path
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
@@ -452,22 +568,49 @@ async def analyze_link(
 ) -> dict[str, object]:
     """Download one supported external link and analyze it like an uploaded file."""
 
+    session_dir: Path | None = None
     try:
         ensure_preview_dirs()
         session_id, session_dir, _ = create_analysis_session("linked-source.wav")
-        source_path = download_audio_from_link(source_url, session_dir)
-        metadata = analyze_uploaded_audio(
-            source_path=source_path,
-            session_dir=session_dir,
-            stems_dir=session_dir / "stems",
-            model_name=model_name,
-            device=device,
-        )
+        estimated_size = estimate_link_source_size_bytes(source_url)
+        if estimated_size is not None:
+            reject_if_source_too_large(estimated_size, "This link")
+            reject_if_storage_budget_exceeded(estimated_size, "This link")
+        with acquire_download_slot():
+            source_path = download_audio_from_link(source_url, session_dir)
+        source_size_bytes = source_path.stat().st_size
+        reject_if_source_too_large(source_size_bytes, "This link")
+        reject_if_storage_budget_exceeded(source_size_bytes, "This link")
+        with acquire_analysis_slot():
+            metadata = analyze_uploaded_audio(
+                source_path=source_path,
+                session_dir=session_dir,
+                stems_dir=session_dir / "stems",
+                model_name=model_name,
+                device=device,
+            )
         metadata["source_url"] = source_url
         session_id = str(metadata["session_id"])
         enforce_temp_storage_limits({session_id})
         return hydrate_session_payload(session_id, metadata)
+    except HTTPException:
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        raise
+    except BusyError as error:
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        return JSONResponse({"error": str(error)}, status_code=429)
+    except subprocess.TimeoutExpired as error:  # pragma: no cover - local download path
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        return JSONResponse(
+            {"error": "The link import timed out. Please retry with a shorter or more stable source."},
+            status_code=504,
+        )
     except Exception as error:  # pragma: no cover - local analysis path
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
@@ -477,10 +620,23 @@ async def download_link(
 ) -> dict[str, object]:
     """Download a supported external link and return a playable original track URL."""
 
+    session_dir: Path | None = None
     try:
         ensure_preview_dirs()
         session_id, session_dir, _ = create_analysis_session("linked-source.wav")
-        source_path = download_audio_from_link(source_url, session_dir)
+        estimated_size = estimate_link_source_size_bytes(source_url)
+        if estimated_size is not None:
+            reject_if_source_too_large(estimated_size, "This link")
+            reject_if_storage_budget_exceeded(estimated_size, "This link", multiplier=1.0)
+        with acquire_download_slot():
+            source_path = download_audio_from_link(source_url, session_dir)
+        source_size_bytes = source_path.stat().st_size
+        reject_if_source_too_large(source_size_bytes, "This link")
+        reject_if_storage_budget_exceeded(
+            source_size_bytes,
+            "This link",
+            multiplier=1.0,
+        )
         metadata = {
             "session_id": session_id,
             "source_path": str(source_path),
@@ -493,7 +649,24 @@ async def download_link(
         write_analysis_metadata(session_dir, metadata)
         enforce_temp_storage_limits({session_id})
         return hydrate_session_payload(session_id, metadata)
+    except HTTPException:
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        raise
+    except BusyError as error:
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        return JSONResponse({"error": str(error)}, status_code=429)
+    except subprocess.TimeoutExpired as error:  # pragma: no cover - local download path
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        return JSONResponse(
+            {"error": "The link import timed out. Please retry with a shorter or more stable source."},
+            status_code=504,
+        )
     except Exception as error:  # pragma: no cover - local download path
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
@@ -512,17 +685,25 @@ async def analyze_existing_session(
         source_path = Path(str(metadata.get("source_path", "")))
         if not source_path.exists():
             raise FileNotFoundError("Downloaded source audio could not be found for analysis.")
+        source_size_bytes = source_path.stat().st_size
+        reject_if_source_too_large(source_size_bytes, "This link")
+        reject_if_storage_budget_exceeded(source_size_bytes, "This link")
 
-        analyzed_metadata = analyze_uploaded_audio(
-            source_path=source_path,
-            session_dir=session_dir,
-            stems_dir=session_dir / "stems",
-            model_name=model_name,
-            device=device,
-        )
+        with acquire_analysis_slot():
+            analyzed_metadata = analyze_uploaded_audio(
+                source_path=source_path,
+                session_dir=session_dir,
+                stems_dir=session_dir / "stems",
+                model_name=model_name,
+                device=device,
+            )
         analyzed_session_id = str(analyzed_metadata["session_id"])
         enforce_temp_storage_limits({analyzed_session_id})
         return hydrate_session_payload(analyzed_session_id, analyzed_metadata)
+    except HTTPException:
+        raise
+    except BusyError as error:
+        return JSONResponse({"error": str(error)}, status_code=429)
     except Exception as error:  # pragma: no cover - local analysis path
         return JSONResponse({"error": str(error)}, status_code=500)
 

@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .runtime_limits import DOWNLOAD_TIMEOUT_SECONDS
+
 
 YOUTUBE_HOSTS = {
     "youtube.com",
@@ -127,6 +129,50 @@ def download_audio_from_link(url: str, output_dir: Path) -> Path:
     return download_spotify_audio(url, output_dir)
 
 
+def estimate_link_source_size_bytes(url: str) -> int | None:
+    """Estimate the downloadable source size when the provider exposes it."""
+
+    validate_supported_url(url)
+    provider = detect_link_provider(url)
+    if provider != "youtube":
+        return None
+    return estimate_youtube_audio_size_bytes(url)
+
+
+def estimate_youtube_audio_size_bytes(url: str) -> int | None:
+    """Estimate one YouTube audio download size from extractor metadata."""
+
+    from yt_dlp import YoutubeDL
+
+    options = {
+        "format": "bestaudio/best",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": DOWNLOAD_TIMEOUT_SECONDS,
+    }
+
+    with YoutubeDL(options) as downloader:
+        info = downloader.extract_info(url, download=False)
+
+    formats = info.get("formats") or []
+    candidates: list[int] = []
+    for format_info in formats:
+        if format_info.get("vcodec") != "none":
+            continue
+        raw_size = format_info.get("filesize") or format_info.get("filesize_approx")
+        if isinstance(raw_size, (int, float)) and raw_size > 0:
+            candidates.append(int(raw_size))
+
+    if candidates:
+        return max(candidates)
+
+    fallback_size = info.get("filesize") or info.get("filesize_approx")
+    if isinstance(fallback_size, (int, float)) and fallback_size > 0:
+        return int(fallback_size)
+    return None
+
+
 def download_youtube_audio(url: str, output_dir: Path) -> Path:
     """Download one YouTube video as audio using yt-dlp."""
 
@@ -138,6 +184,7 @@ def download_youtube_audio(url: str, output_dir: Path) -> Path:
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "socket_timeout": DOWNLOAD_TIMEOUT_SECONDS,
         "retries": 10,
         "fragment_retries": 10,
         "extractor_retries": 3,
@@ -200,5 +247,12 @@ def download_spotify_audio(url: str, output_dir: Path) -> Path:
     process_env = os.environ.copy()
     process_env["HOME"] = str(SPOTDL_HOME)
     process_env["USERPROFILE"] = str(SPOTDL_HOME)
-    subprocess.run(command, check=True, capture_output=True, text=True, env=process_env)
+    subprocess.run(
+        command,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=process_env,
+        timeout=DOWNLOAD_TIMEOUT_SECONDS,
+    )
     return _latest_audio_file(output_dir)
