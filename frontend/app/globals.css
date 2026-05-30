@@ -22,14 +22,37 @@ body {
   background-image:
     radial-gradient(circle at 0% 0%, rgba(15, 118, 110, 0.08), transparent 24%),
     radial-gradient(circle at 100% 0%, rgba(11, 79, 74, 0.07), transparent 18%),
-    linear-gradient(180deg, #fffdf8 0%, #fff7ea 100%);
+    radial-gradient(circle at 50% 100%, rgba(231, 243, 239, 0.85), transparent 28%),
+    linear-gradient(180deg, #fffdf8 0%, #fff7ea 54%, #fdf3e2 100%);
   color: #1F1C17;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 button,
 input,
 select {
   font: inherit;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    background-color 180ms ease,
+    color 180ms ease,
+    transform 180ms ease;
+}
+
+a {
+  transition:
+    color 180ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease,
+    transform 180ms ease,
+    box-shadow 180ms ease;
+}
+
+::selection {
+  background: rgba(15, 118, 110, 0.16);
+  color: #0B4F4A;
 }
 
 input[type="range"] {

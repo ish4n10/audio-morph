@@ -3,6 +3,7 @@
 import clsx from "clsx";
 
 import styles from "./editor-shell.module.css";
+import { FooterSignature } from "./audio-editor/sections/footer-signature";
 import { EffectsSidebar } from "./audio-editor/sections/effects-sidebar";
 import { HeroSection } from "./audio-editor/sections/hero-section";
 import { TrackWorkspace } from "./audio-editor/sections/track-workspace";
@@ -113,6 +114,8 @@ export function AudioEditorShell() {
           onEnded={() => actions.setIsPlaying(false)}
           className="hidden"
         />
+
+        <FooterSignature />
       </div>
     </main>
   );
