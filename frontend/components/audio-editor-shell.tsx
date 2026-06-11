@@ -17,7 +17,7 @@ export function AudioEditorShell() {
       <div
         className={clsx(
           styles.appShell,
-          "mx-auto max-w-[1400px] rounded-[24px] border border-sand/80 bg-ivory/90 p-4 shadow-panel backdrop-blur sm:rounded-[30px] sm:p-5 lg:p-6",
+          "mx-auto max-w-[1400px] rounded-[24px] border border-sand/90 bg-[#0B1311]/98 p-4 shadow-panel backdrop-blur sm:rounded-[30px] sm:p-5 lg:p-6",
         )}
       >
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_420px]">

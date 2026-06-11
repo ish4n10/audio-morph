@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 import shutil
 from threading import Lock
@@ -21,6 +22,7 @@ DEFAULT_DEMO_SESSION_ID = "default"
 MODEL_CACHE: dict[str, Any] = {}
 MODEL_CACHE_LOCK = Lock()
 DEMO_SESSION_LOCK = Lock()
+LOGGER = logging.getLogger(__name__)
 STEM_OPTIONS = [
     {"value": "full_mix", "label": "Full Mix"},
     {"value": "vocals", "label": "Vocals"},
@@ -221,6 +223,20 @@ def get_cached_demucs_model(model_name: str):
             cached_model.eval()
             MODEL_CACHE[model_name] = cached_model
         return cached_model
+
+
+def warm_backend_assets(model_name: str = "htdemucs") -> None:
+    """Warm demo assets and the Demucs model cache in the background."""
+
+    try:
+        ensure_default_demo_session()
+    except Exception:  # pragma: no cover - startup best-effort path
+        LOGGER.exception("Could not warm the default demo session.")
+
+    try:
+        get_cached_demucs_model(model_name)
+    except Exception:  # pragma: no cover - startup best-effort path
+        LOGGER.exception("Could not warm the Demucs model cache.")
 
 
 def separate_stems_with_demucs(

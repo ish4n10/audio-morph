@@ -73,14 +73,14 @@ export async function uploadAndAnalyzeTrack(
     throw new Error(payload?.error ?? payload?.detail ?? "Track preparation failed.");
   }
 
-  const payload = (await response.json()) as AnalyzeUploadResponse;
-  if (!payload.session_id) {
+  const responsePayload = (await response.json()) as AnalyzeUploadResponse;
+  if (!responsePayload.session_id) {
     throw new Error("Track analysis finished, but no session id was returned.");
   }
 
-  const hydratedPayload = await fetchAnalyzedSession(payload.session_id);
-  const prepared = prepareAnalyzedSessionState(hydratedPayload, cacheKey);
-  return { payload: hydratedPayload, prepared };
+  const payload = await ensureHydratedSessionPayload(responsePayload);
+  const prepared = prepareAnalyzedSessionState(payload, cacheKey);
+  return { payload, prepared };
 }
 
 export async function downloadSourceLink(sourceLink: string) {
@@ -119,10 +119,10 @@ export async function analyzePreparedLinkSession(
     throw new Error(payload?.error ?? payload?.detail ?? "Layer analysis failed.");
   }
 
-  const payload = (await response.json()) as AnalyzeUploadResponse;
-  const hydratedPayload = await fetchAnalyzedSession(sessionId);
-  const prepared = prepareAnalyzedSessionState(hydratedPayload, cacheKey);
-  return { payload: hydratedPayload, prepared };
+  const responsePayload = (await response.json()) as AnalyzeUploadResponse;
+  const payload = await ensureHydratedSessionPayload(responsePayload);
+  const prepared = prepareAnalyzedSessionState(payload, cacheKey);
+  return { payload, prepared };
 }
 
 export async function loadLiveMixEngine(
@@ -132,13 +132,37 @@ export async function loadLiveMixEngine(
   onProgress?: (message: string) => void,
 ) {
   const hydratedPayload = await fetchAnalyzedSession(sessionId);
-  const liveEngine = await prepareLiveEngine(
+  return loadLiveMixEngineFromPayload(
     hydratedPayload,
     volume,
     settingsByStem,
     onProgress,
   );
-  return { payload: hydratedPayload, liveEngine };
+}
+
+export async function loadLiveMixEngineFromPayload(
+  payload: AnalyzeUploadResponse,
+  volume: number,
+  settingsByStem: Record<string, StemUiSettings>,
+  onProgress?: (message: string) => void,
+) {
+  const liveEngine = await prepareLiveEngine(
+    payload,
+    volume,
+    settingsByStem,
+    onProgress,
+  );
+  return { payload, liveEngine };
+}
+
+async function ensureHydratedSessionPayload(payload: AnalyzeUploadResponse) {
+  if (!payload.session_id) {
+    throw new Error("The backend did not return a session id.");
+  }
+  if (isHydratedSessionPayload(payload)) {
+    return payload;
+  }
+  return fetchAnalyzedSession(payload.session_id);
 }
 
 async function fetchAnalyzedSession(sessionId: string) {

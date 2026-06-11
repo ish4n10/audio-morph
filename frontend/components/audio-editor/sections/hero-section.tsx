@@ -29,10 +29,10 @@ export function HeroSection({
   onSongSelected,
 }: HeroSectionProps) {
   return (
-    <header className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
+    <header className="rounded-[22px] border border-sand/90 bg-[#111A18] p-4 shadow-soft sm:rounded-[26px] sm:p-6">
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <p className="text-sm font-medium uppercase tracking-[0.24em] text-lilac-600">
+          <p className="text-sm font-medium uppercase tracking-[0.24em] text-gold">
             Audio Morph
           </p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
@@ -49,7 +49,7 @@ export function HeroSection({
             <button
               type="button"
               onClick={onTriggerUpload}
-              className="inline-flex w-full items-center justify-center gap-3 rounded-2xl bg-lilac-600 px-5 py-3.5 text-sm font-medium text-[#FFFCF7] transition hover:bg-lilac-800 sm:text-base"
+              className="inline-flex w-full items-center justify-center gap-3 rounded-2xl bg-lilac-600 px-5 py-3.5 text-sm font-medium text-[#08110F] transition hover:bg-[#0FC9B5] sm:text-base"
             >
               <Upload className="h-5 w-5" />
               Upload Track
@@ -58,7 +58,7 @@ export function HeroSection({
               type="button"
               onClick={onExport}
               disabled={!hasSession || isAnalyzing || isExporting}
-              className="inline-flex w-full items-center justify-center gap-3 rounded-2xl border border-sand bg-cream px-5 py-3.5 text-sm font-medium text-lilac-800 transition hover:bg-mint disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
+              className="inline-flex w-full items-center justify-center gap-3 rounded-2xl border border-sand bg-[#111A18] px-5 py-3.5 text-sm font-medium text-wave transition hover:border-accent/50 hover:bg-mint disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
             >
               <AudioLines className="h-5 w-5" />
               {isExporting ? "Exporting..." : "Export WAV"}
@@ -71,13 +71,13 @@ export function HeroSection({
               value={sourceLink}
               onChange={(event) => onSourceLinkChange(event.target.value)}
               placeholder="Paste a YouTube video or Spotify track link"
-              className="min-w-0 flex-1 rounded-2xl border border-sand bg-cream px-4 py-3 text-sm text-ink outline-none transition focus:border-lilac-500 sm:text-base"
+              className="min-w-0 flex-1 rounded-2xl border border-sand bg-[#0F1715] px-4 py-3 text-sm text-ink outline-none transition placeholder:text-muted/80 focus:border-lilac-500 sm:text-base"
             />
             <button
               type="button"
               onClick={onLoadLink}
               disabled={isAnalyzing}
-              className="inline-flex min-h-[48px] items-center justify-center rounded-2xl border border-sand bg-cream px-5 py-3 text-sm font-medium text-ink transition hover:bg-mint disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
+              className="inline-flex min-h-[48px] items-center justify-center rounded-2xl border border-sand bg-[#0F1715] px-5 py-3 text-sm font-medium text-ink transition hover:border-accent/50 hover:bg-mint disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
             >
               Load Link
             </button>

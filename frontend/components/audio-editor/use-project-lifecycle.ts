@@ -17,10 +17,16 @@ import {
   downloadSourceLink,
   exportCurrentMix,
   loadLiveMixEngine,
+  loadLiveMixEngineFromPayload,
   uploadAndAnalyzeTrack,
 } from "./session-actions";
 import { createBrowserCacheKey } from "./settings";
-import type { LiveStemEngine, StemOption, StemUiSettings } from "./types";
+import type {
+  AnalyzeUploadResponse,
+  LiveStemEngine,
+  StemOption,
+  StemUiSettings,
+} from "./types";
 
 type LifecycleParams = {
   volume: number;
@@ -95,7 +101,7 @@ export function useProjectLifecycle(params: LifecycleParams) {
         });
         if (!cancelled && !params.userProjectStartedRef.current && result) {
           void prepareSpecificLiveMix(
-            result.payload.session_id,
+            result.payload,
             result.prepared.normalizedSettings,
             "Preparing demo editable layers in the background...",
           );
@@ -156,7 +162,7 @@ export function useProjectLifecycle(params: LifecycleParams) {
         "Track is ready. Original playback is instant, and editable layers are preparing in the background.",
       );
       void prepareSpecificLiveMix(
-        payload.session_id,
+        payload,
         prepared.normalizedSettings,
         "Preparing editable layers in the background...",
       );
@@ -179,7 +185,7 @@ export function useProjectLifecycle(params: LifecycleParams) {
         "The source track is ready. Editable layers are preparing in the background.",
       );
       void prepareSpecificLiveMix(
-        payload.session_id,
+        payload,
         prepared.normalizedSettings,
         "Preparing editable layers in the background...",
       );
@@ -302,10 +308,14 @@ export function useProjectLifecycle(params: LifecycleParams) {
   };
 
   const prepareSpecificLiveMix = async (
-    targetSessionId: string | null,
+    targetSession: string | AnalyzeUploadResponse | null,
     settingsByStem: Record<string, StemUiSettings>,
     initialStatusText: string,
   ) => {
+    const targetSessionId =
+      typeof targetSession === "string" || targetSession === null
+        ? targetSession
+        : targetSession.session_id;
     if (!targetSessionId) {
       params.setProcessingError("Upload a track and wait for it to finish preparing first.");
       return false;
@@ -320,12 +330,20 @@ export function useProjectLifecycle(params: LifecycleParams) {
     params.setStatusText(initialStatusText);
 
     try {
-      const { liveEngine } = await loadLiveMixEngine(
-        targetSessionId,
-        params.volume,
-        settingsByStem,
-        (message) => params.setStatusText(message),
-      );
+      const { liveEngine } =
+        typeof targetSession === "string" || targetSession === null
+          ? await loadLiveMixEngine(
+              targetSessionId,
+              params.volume,
+              settingsByStem,
+              (message) => params.setStatusText(message),
+            )
+          : await loadLiveMixEngineFromPayload(
+              targetSession,
+              params.volume,
+              settingsByStem,
+              (message) => params.setStatusText(message),
+            );
       if (params.liveEngineRef.current && params.liveEngineRef.current !== liveEngine) {
         params.liveEngineRef.current.dispose();
       }

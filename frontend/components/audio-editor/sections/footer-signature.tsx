@@ -18,9 +18,9 @@ function LinkedInIcon() {
 
 export function FooterSignature() {
   return (
-    <footer className="mt-6 flex flex-col gap-4 rounded-[22px] border border-sand/80 bg-[linear-gradient(180deg,rgba(255,252,247,0.96),rgba(248,242,233,0.94))] px-5 py-4 text-sm text-warm-gray shadow-[0_18px_50px_rgba(31,28,23,0.05)] sm:flex-row sm:items-center sm:justify-between sm:px-6">
+    <footer className="mt-6 flex flex-col gap-4 rounded-[22px] border border-sand/90 bg-[linear-gradient(180deg,rgba(23,36,33,0.98),rgba(17,26,24,0.94))] px-5 py-4 text-sm text-warm-gray shadow-[0_18px_50px_rgba(0,0,0,0.22)] sm:flex-row sm:items-center sm:justify-between sm:px-6">
       <p className="text-sm leading-relaxed text-main-text/86">
-        Made with ❤️ by{" "}
+        Made with {"\u2764\uFE0F"} by{" "}
         <span className="font-semibold tracking-[0.04em] text-accent">Ishan</span>
       </p>
 
@@ -29,7 +29,7 @@ export function FooterSignature() {
           href="https://github.com/ish4n10"
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-2 rounded-full border border-sand/90 bg-soft-mint/55 px-3 py-2 font-medium text-accent transition duration-200 hover:-translate-y-0.5 hover:border-accent/35 hover:bg-soft-mint/85 hover:text-accent-dark"
+          className="inline-flex items-center gap-2 rounded-full border border-sand/90 bg-soft-mint/80 px-3 py-2 font-medium text-wave transition duration-200 hover:-translate-y-0.5 hover:border-accent/45 hover:bg-[#16332F] hover:text-gold"
         >
           <GitHubIcon />
           <span>GitHub</span>
@@ -39,7 +39,7 @@ export function FooterSignature() {
           href="https://linkedin.com/in/ish4n10"
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-2 rounded-full border border-sand/90 bg-soft-mint/55 px-3 py-2 font-medium text-accent transition duration-200 hover:-translate-y-0.5 hover:border-accent/35 hover:bg-soft-mint/85 hover:text-accent-dark"
+          className="inline-flex items-center gap-2 rounded-full border border-sand/90 bg-soft-mint/80 px-3 py-2 font-medium text-wave transition duration-200 hover:-translate-y-0.5 hover:border-accent/45 hover:bg-[#16332F] hover:text-gold"
         >
           <LinkedInIcon />
           <span>LinkedIn</span>

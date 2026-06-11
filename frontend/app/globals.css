@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 * {
@@ -18,13 +18,13 @@ body {
 body {
   margin: 0;
   font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-  background: #FFF7EA;
+  background: #08110F;
   background-image:
-    radial-gradient(circle at 0% 0%, rgba(15, 118, 110, 0.08), transparent 24%),
-    radial-gradient(circle at 100% 0%, rgba(11, 79, 74, 0.07), transparent 18%),
-    radial-gradient(circle at 50% 100%, rgba(231, 243, 239, 0.85), transparent 28%),
-    linear-gradient(180deg, #fffdf8 0%, #fff7ea 54%, #fdf3e2 100%);
-  color: #1F1C17;
+    radial-gradient(circle at 0% 0%, rgba(20, 184, 166, 0.10), transparent 24%),
+    radial-gradient(circle at 100% 0%, rgba(110, 231, 216, 0.08), transparent 18%),
+    radial-gradient(circle at 50% 100%, rgba(20, 184, 166, 0.06), transparent 28%),
+    linear-gradient(180deg, #0c1513 0%, #08110f 52%, #060d0c 100%);
+  color: #F4EFE6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -51,8 +51,8 @@ a {
 }
 
 ::selection {
-  background: rgba(15, 118, 110, 0.16);
-  color: #0B4F4A;
+  background: rgba(20, 184, 166, 0.24);
+  color: #F4EFE6;
 }
 
 input[type="range"] {
@@ -61,7 +61,7 @@ input[type="range"] {
   width: 100%;
   height: 4px;
   border-radius: 999px;
-  background: linear-gradient(90deg, #0B4F4A 0%, #0F766E 100%);
+  background: linear-gradient(90deg, #0D7A70 0%, #14B8A6 100%);
   outline: none;
 }
 
@@ -71,16 +71,16 @@ input[type="range"]::-webkit-slider-thumb {
   width: 18px;
   height: 18px;
   border-radius: 999px;
-  border: 3px solid #FFFCF7;
-  background: #0F766E;
-  box-shadow: 0 8px 18px rgba(15, 118, 110, 0.24);
+  border: 3px solid #111A18;
+  background: #14B8A6;
+  box-shadow: 0 8px 18px rgba(20, 184, 166, 0.28);
 }
 
 input[type="range"]::-moz-range-thumb {
   width: 18px;
   height: 18px;
-  border: 3px solid #FFFCF7;
+  border: 3px solid #111A18;
   border-radius: 999px;
-  background: #0F766E;
-  box-shadow: 0 8px 18px rgba(15, 118, 110, 0.24);
+  background: #14B8A6;
+  box-shadow: 0 8px 18px rgba(20, 184, 166, 0.28);
 }

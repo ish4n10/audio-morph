@@ -64,7 +64,7 @@ export function EffectsSidebar({
 }: EffectsSidebarProps) {
   return (
     <section className="space-y-6">
-      <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
+      <section className="rounded-[22px] border border-sand/90 bg-[#111A18] p-4 shadow-soft sm:rounded-[26px] sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Bass Boost</p>
@@ -74,7 +74,7 @@ export function EffectsSidebar({
             <button
               type="button"
               onClick={onResetControls}
-              className="inline-flex items-center gap-2 rounded-2xl border border-sand px-4 py-3 text-sm font-medium text-muted transition hover:bg-cream"
+              className="inline-flex items-center gap-2 rounded-2xl border border-sand bg-[#0F1715] px-4 py-3 text-sm font-medium text-muted transition hover:border-accent/30 hover:bg-[#13201D]"
             >
               <RotateCcw className="h-4 w-4" />
               Reset Layer
@@ -82,7 +82,7 @@ export function EffectsSidebar({
             <button
               type="button"
               onClick={onResetAllControls}
-              className="inline-flex items-center gap-2 rounded-2xl border border-sand px-4 py-3 text-sm font-medium text-lilac-800 transition hover:bg-mint"
+              className="inline-flex items-center gap-2 rounded-2xl border border-sand bg-[#0F1715] px-4 py-3 text-sm font-medium text-wave transition hover:border-accent/40 hover:bg-mint"
             >
               <RotateCcw className="h-4 w-4" />
               Reset All
@@ -97,7 +97,7 @@ export function EffectsSidebar({
               <span>{selectedStem.replace("_", " ")}</span>
             </div>
             <select
-              className="w-full rounded-2xl border border-sand bg-cream px-4 py-3 text-base text-ink outline-none transition focus:border-lilac-500"
+              className="w-full rounded-2xl border border-sand bg-[#0F1715] px-4 py-3 text-base text-ink outline-none transition focus:border-lilac-500"
               value={selectedStem}
               onChange={(event) => onSelectedStemChange(event.target.value)}
               disabled={liveControlsDisabled}
@@ -144,9 +144,9 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
+      <section className="rounded-[22px] border border-sand/90 bg-[#111A18] p-4 shadow-soft sm:rounded-[26px] sm:p-6">
         <div className="flex items-center gap-3">
-          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-lilac-700">
+          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-wave">
             <AudioLines className="h-6 w-6" />
           </div>
           <div>
@@ -209,9 +209,9 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
+      <section className="rounded-[22px] border border-sand/90 bg-[#111A18] p-4 shadow-soft sm:rounded-[26px] sm:p-6">
         <div className="flex items-center gap-3">
-          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-lilac-700">
+          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-wave">
             <AudioLines className="h-6 w-6" />
           </div>
           <div>
@@ -258,9 +258,9 @@ export function EffectsSidebar({
         </div>
       </section>
 
-      <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
+      <section className="rounded-[22px] border border-sand/90 bg-[#111A18] p-4 shadow-soft sm:rounded-[26px] sm:p-6">
         <div className="flex items-center gap-3">
-          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-lilac-700">
+          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-wave">
             <SlidersHorizontal className="h-6 w-6" />
           </div>
           <div>
@@ -307,7 +307,7 @@ export function EffectsSidebar({
           ))}
         </div>
 
-        <div className="mt-8 rounded-2xl bg-cream px-4 py-4 text-sm leading-7 text-muted">
+        <div className="mt-8 rounded-2xl border border-sand/70 bg-[#0F1715] px-4 py-4 text-sm leading-7 text-muted">
           {liveReady
             ? `You are editing ${selectedStem.replace("_", " ")}. Its settings stay saved while the track keeps playing.`
             : "Upload a track and wait for the editable layers to finish loading."}

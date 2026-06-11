@@ -80,7 +80,7 @@ export function TrackWorkspace({
   onRemoveTimelineFilter,
 }: TrackWorkspaceProps) {
   return (
-    <section className="rounded-[22px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[26px] sm:p-6">
+    <section className="rounded-[22px] border border-sand/90 bg-[#111A18] p-4 shadow-soft sm:rounded-[26px] sm:p-6">
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Current Track</p>
@@ -95,7 +95,7 @@ export function TrackWorkspace({
             type="button"
             onClick={onTogglePlayback}
             disabled={playbackMode === "original" ? !originalUrl || !isOriginalReady : !liveReady}
-            className="inline-flex h-14 w-14 items-center justify-center self-start rounded-full bg-lilac-600 text-ivory transition hover:bg-lilac-800 disabled:cursor-not-allowed disabled:bg-sand sm:h-16 sm:w-16"
+            className="inline-flex h-14 w-14 items-center justify-center self-start rounded-full bg-lilac-600 text-[#08110F] transition hover:bg-[#0FC9B5] disabled:cursor-not-allowed disabled:bg-sand disabled:text-muted sm:h-16 sm:w-16"
           >
             {isPlaying ? <Pause className="h-7 w-7" /> : <Play className="h-7 w-7" />}
           </button>
@@ -125,8 +125,8 @@ export function TrackWorkspace({
           className={clsx(
             "rounded-2xl border px-4 py-3 text-sm font-medium transition",
             playbackMode === "original"
-              ? "border-lilac-300 bg-mint text-lilac-800"
-              : "border-sand text-muted hover:bg-cream",
+              ? "border-accent/60 bg-[#16332F] text-wave"
+              : "border-sand bg-[#0F1715] text-muted hover:border-accent/30 hover:bg-[#13201D]",
           )}
         >
           Original
@@ -138,15 +138,15 @@ export function TrackWorkspace({
           className={clsx(
             "rounded-2xl border px-4 py-3 text-sm font-medium transition",
             playbackMode === "live_stems"
-              ? "border-lilac-300 bg-mint text-lilac-800"
-              : "border-sand text-muted hover:bg-cream disabled:opacity-50",
+              ? "border-accent/60 bg-[#16332F] text-wave"
+              : "border-sand bg-[#0F1715] text-muted hover:border-accent/30 hover:bg-[#13201D] disabled:opacity-50",
           )}
         >
           {isPreparingLiveMix ? "Loading Live Mix..." : "Live Mix"}
         </button>
       </div>
 
-      <div className="mt-6 rounded-[20px] border border-sand/80 bg-cream/85 p-3 sm:rounded-[24px] sm:p-5">
+      <div className="mt-6 rounded-[20px] border border-sand/90 bg-[#0F1715] p-3 sm:rounded-[24px] sm:p-5">
         <div
           ref={waveformPanelRef}
           className={styles.wavePanel}
@@ -179,7 +179,7 @@ export function TrackWorkspace({
                       borderColor:
                         STEM_BORDERS[region.target_stem] ?? STEM_BORDERS.full_mix,
                       boxShadow: isSelected
-                        ? "0 0 0 2px rgba(15, 118, 110, 0.22)"
+                        ? "0 0 0 2px rgba(20, 184, 166, 0.24)"
                         : "none",
                     }}
                     onClick={(event) => {
@@ -213,7 +213,7 @@ export function TrackWorkspace({
           <label className="space-y-2">
             <span className="text-sm uppercase tracking-[0.18em] text-muted/80">Region Start</span>
             <input
-              className="w-full rounded-2xl border border-sand bg-ivory px-4 py-3 text-base text-ink outline-none transition focus:border-lilac-500"
+              className="w-full rounded-2xl border border-sand bg-[#111A18] px-4 py-3 text-base text-ink outline-none transition focus:border-lilac-500"
               type="number"
               min={0}
               max={Math.max(duration, 0)}
@@ -225,7 +225,7 @@ export function TrackWorkspace({
           <label className="space-y-2">
             <span className="text-sm uppercase tracking-[0.18em] text-muted/80">Region End</span>
             <input
-              className="w-full rounded-2xl border border-sand bg-ivory px-4 py-3 text-base text-ink outline-none transition focus:border-lilac-500"
+              className="w-full rounded-2xl border border-sand bg-[#111A18] px-4 py-3 text-base text-ink outline-none transition focus:border-lilac-500"
               type="number"
               min={0}
               max={Math.max(duration, 0)}
@@ -239,7 +239,7 @@ export function TrackWorkspace({
               type="button"
               onClick={onAddTimelineFilter}
               disabled={liveControlsDisabled}
-              className="inline-flex min-h-[48px] w-full items-center justify-center rounded-2xl border border-sand px-4 py-3 text-sm font-medium text-lilac-800 transition hover:bg-mint disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-[48px] w-full items-center justify-center rounded-2xl border border-sand px-4 py-3 text-sm font-medium text-wave transition hover:border-accent/50 hover:bg-mint disabled:cursor-not-allowed disabled:opacity-50"
             >
               Save Region Preset
             </button>
@@ -247,22 +247,22 @@ export function TrackWorkspace({
         </div>
       </div>
 
-      <div className="mt-5 rounded-2xl bg-mint px-4 py-4 text-sm leading-6 text-lilac-800">
+      <div className="mt-5 rounded-2xl border border-accent/15 bg-[#13332F] px-4 py-4 text-sm leading-6 text-wave">
         {statusText}
       </div>
       {isAnalyzing ? (
-        <p className="mt-3 rounded-2xl bg-cream px-4 py-3 text-sm text-muted">
+        <p className="mt-3 rounded-2xl border border-sand/70 bg-[#0F1715] px-4 py-3 text-sm text-muted">
           Preparing layers. The first upload can take a little longer while everything is being set
           up.
         </p>
       ) : null}
       {processingError ? (
-        <p className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-600">
+        <p className="mt-3 rounded-2xl border border-red-900/40 bg-red-950/45 px-4 py-3 text-sm text-red-300">
           {processingError}
         </p>
       ) : null}
       {timelineFilters.length > 0 ? (
-        <section className="mt-4 rounded-[20px] border border-sand/80 bg-ivory/90 p-4 shadow-soft sm:rounded-[24px] sm:p-5">
+        <section className="mt-4 rounded-[20px] border border-sand/90 bg-[#111A18] p-4 shadow-soft sm:rounded-[24px] sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-sm uppercase tracking-[0.2em] text-muted/80">Timeline Presets</p>
@@ -274,7 +274,7 @@ export function TrackWorkspace({
               <button
                 type="button"
                 onClick={() => onRemoveTimelineFilter(selectedTimelineFilter.id)}
-                className="rounded-2xl border border-red-200 px-4 py-3 text-sm font-medium text-red-600 transition hover:bg-red-50 sm:self-auto"
+                className="rounded-2xl border border-red-900/40 px-4 py-3 text-sm font-medium text-red-300 transition hover:bg-red-950/45 sm:self-auto"
               >
                 Remove Selected
               </button>
@@ -292,8 +292,8 @@ export function TrackWorkspace({
                   className={clsx(
                     "flex w-full flex-col items-start gap-3 rounded-2xl border px-4 py-3 text-left transition sm:flex-row sm:items-center sm:justify-between",
                     isSelected
-                      ? "border-lilac-300 bg-mint"
-                      : "border-sand bg-ivory hover:bg-cream",
+                      ? "border-accent/60 bg-[#16332F]"
+                      : "border-sand bg-[#111A18] hover:bg-[#13201D]",
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -325,7 +325,7 @@ export function TrackWorkspace({
           </div>
 
           {selectedTimelineFilter ? (
-            <div className="mt-4 rounded-2xl bg-cream px-4 py-4 text-sm leading-7 text-muted">
+            <div className="mt-4 rounded-2xl border border-sand/70 bg-[#0F1715] px-4 py-4 text-sm leading-7 text-muted">
               <div>
                 Selected: <strong>{selectedTimelineFilter.target_stem.replace("_", " ")}</strong>
               </div>
