@@ -12,6 +12,7 @@ from uuid import uuid4
 import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from src.audio_io import load_audio, save_audio
 from src.config import (
@@ -535,14 +536,17 @@ async def analyze_upload(
         source_name = file.filename or "uploaded_song.wav"
         session_id, session_dir, source_path = create_analysis_session(source_name)
         await persist_upload_with_limits(file, source_path)
-        with acquire_analysis_slot():
-            metadata = analyze_uploaded_audio(
-                source_path=source_path,
-                session_dir=session_dir,
-                stems_dir=session_dir / "stems",
-                model_name=model_name,
-                device=device,
-            )
+        def run_analysis() -> dict[str, object]:
+            with acquire_analysis_slot():
+                return analyze_uploaded_audio(
+                    source_path=source_path,
+                    session_dir=session_dir,
+                    stems_dir=session_dir / "stems",
+                    model_name=model_name,
+                    device=device,
+                )
+
+        metadata = await run_in_threadpool(run_analysis)
         session_id = str(metadata["session_id"])
         enforce_temp_storage_limits({session_id})
         return hydrate_session_payload(session_id, metadata)
@@ -561,7 +565,7 @@ async def analyze_upload(
 
 
 @router.post("/analyze-link")
-async def analyze_link(
+def analyze_link(
     source_url: str = Form(...),
     model_name: str = Form("htdemucs"),
     device: str = Form("cpu"),
@@ -615,7 +619,7 @@ async def analyze_link(
 
 
 @router.post("/download-link")
-async def download_link(
+def download_link(
     source_url: str = Form(...),
 ) -> dict[str, object]:
     """Download a supported external link and return a playable original track URL."""
@@ -671,7 +675,7 @@ async def download_link(
 
 
 @router.post("/analyze-session")
-async def analyze_existing_session(
+def analyze_existing_session(
     session_id: str = Form(...),
     model_name: str = Form("htdemucs"),
     device: str = Form("cpu"),
@@ -821,7 +825,7 @@ def get_stem_audio(session_id: str, stem_name: str) -> Response:
 
 
 @router.post("/render-eq", response_model=None)
-async def render_equalized_audio(
+def render_equalized_audio(
     session_id: str = Form(...),
     target_stem: str = Form("full_mix"),
     bass_gain_db: float = Form(0.0),
@@ -938,7 +942,7 @@ async def render_equalized_audio(
 
 
 @router.post("/export-mp3", response_model=None)
-async def export_audio_mp3(
+def export_audio_mp3(
     session_id: str = Form(...),
     stem_settings: str = Form(...),
 ) -> Response:
@@ -971,7 +975,7 @@ async def export_audio_mp3(
 
 
 @router.post("/export-wav", response_model=None)
-async def export_audio_wav(
+def export_audio_wav(
     session_id: str = Form(...),
     stem_settings: str = Form(...),
 ) -> Response:
