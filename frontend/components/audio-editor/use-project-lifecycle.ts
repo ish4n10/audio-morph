@@ -21,6 +21,7 @@ import {
   uploadAndAnalyzeTrack,
 } from "./session-actions";
 import { createBrowserCacheKey } from "./settings";
+import { YOUTUBE_AUTH_EVENT, YoutubeAuthRequiredError } from "./youtube-cookies";
 import type {
   AnalyzeUploadResponse,
   LiveStemEngine,
@@ -241,6 +242,17 @@ export function useProjectLifecycle(params: LifecycleParams) {
       );
       void analyzeLinkSession(payload.session_id, cacheKey);
     } catch (error) {
+      if (error instanceof YoutubeAuthRequiredError) {
+        window.dispatchEvent(new CustomEvent(YOUTUBE_AUTH_EVENT));
+        params.setProcessingError(
+          error.hadCookies
+            ? "Your saved YouTube cookie expired or was rejected. Paste a new one below."
+            : "YouTube is asking for a sign-in cookie. Paste one below, then load the link again.",
+        );
+        params.setStatusText("YouTube needs a cookie to import that link.");
+        params.setIsAnalyzing(false);
+        return;
+      }
       params.setProcessingError(
         error instanceof Error ? error.message : "Unexpected link import error.",
       );
