@@ -8,4 +8,4 @@ spotdl
 torch
 python-multipart
 uvicorn
-yt-dlp
+yt-dlp==2026.6.9
