@@ -1,7 +1,16 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { ChangeEvent, RefObject } from "react";
 import { AudioLines, Upload } from "lucide-react";
+
+import {
+  YOUTUBE_AUTH_EVENT,
+  clearYoutubeCookies,
+  getStoredYoutubeCookies,
+  looksLikeCookieFile,
+  saveYoutubeCookies,
+} from "../youtube-cookies";
 
 type HeroSectionProps = {
   sourceLink: string;
@@ -28,6 +37,40 @@ export function HeroSection({
   fileInputRef,
   onSongSelected,
 }: HeroSectionProps) {
+  const [cookieOpen, setCookieOpen] = useState(false);
+  const [cookieDraft, setCookieDraft] = useState("");
+  const [cookieSaved, setCookieSaved] = useState(false);
+  const [cookieError, setCookieError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCookieSaved(Boolean(getStoredYoutubeCookies()));
+    const onAuthRequired = () => {
+      setCookieSaved(false);
+      setCookieOpen(true);
+    };
+    window.addEventListener(YOUTUBE_AUTH_EVENT, onAuthRequired);
+    return () => window.removeEventListener(YOUTUBE_AUTH_EVENT, onAuthRequired);
+  }, []);
+
+  const handleSaveCookies = () => {
+    if (!looksLikeCookieFile(cookieDraft)) {
+      setCookieError(
+        "That does not look like a cookies.txt export that contains youtube.com cookies.",
+      );
+      return;
+    }
+    saveYoutubeCookies(cookieDraft);
+    setCookieDraft("");
+    setCookieError(null);
+    setCookieSaved(true);
+    setCookieOpen(false);
+  };
+
+  const handleClearCookies = () => {
+    clearYoutubeCookies();
+    setCookieSaved(false);
+  };
+
   return (
     <header className="rounded-[22px] border border-sand/90 bg-[#111A18] p-4 shadow-soft sm:rounded-[26px] sm:p-6">
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
@@ -81,6 +124,52 @@ export function HeroSection({
             >
               Load Link
             </button>
+          </div>
+
+          <div className="text-xs text-muted">
+            <button
+              type="button"
+              onClick={() => setCookieOpen((open) => !open)}
+              className="underline underline-offset-2 hover:text-ink"
+            >
+              {cookieSaved ? "YouTube cookie saved in this browser" : "YouTube link not loading?"}
+            </button>
+            {cookieSaved ? (
+              <button
+                type="button"
+                onClick={handleClearCookies}
+                className="ml-3 underline underline-offset-2 hover:text-ink"
+              >
+                Remove
+              </button>
+            ) : null}
+            {cookieOpen ? (
+              <div className="mt-2 flex flex-col gap-2 rounded-2xl border border-sand bg-[#0F1715] p-3">
+                <p className="leading-5">
+                  YouTube sometimes blocks servers. Export your YouTube cookies as a
+                  Netscape-format cookies.txt (for example with the &quot;Get cookies.txt
+                  LOCALLY&quot; browser extension) and paste it here. It is kept only in this
+                  browser, sent with your link requests, and never stored on the server.
+                  Using a secondary Google account is safest.
+                </p>
+                <textarea
+                  value={cookieDraft}
+                  onChange={(event) => setCookieDraft(event.target.value)}
+                  rows={4}
+                  placeholder="# Netscape HTTP Cookie File ..."
+                  className="w-full rounded-xl border border-sand bg-[#111A18] p-2 font-mono text-xs text-ink outline-none focus:border-lilac-500"
+                />
+                {cookieError ? <p className="text-red-400">{cookieError}</p> : null}
+                <button
+                  type="button"
+                  onClick={handleSaveCookies}
+                  disabled={!cookieDraft.trim()}
+                  className="self-start rounded-xl border border-sand px-4 py-2 text-ink transition hover:border-accent/50 hover:bg-mint disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Save cookie
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

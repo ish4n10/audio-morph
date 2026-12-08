@@ -25,6 +25,8 @@ from src.link_import import (
     download_audio_from_link,
     estimate_link_source_size_bytes,
     get_ffmpeg_location,
+    is_youtube_auth_error,
+    write_youtube_cookie_file,
 )
 from src.runtime_limits import (
     BusyError,
@@ -569,19 +571,22 @@ def analyze_link(
     source_url: str = Form(...),
     model_name: str = Form("htdemucs"),
     device: str = Form("cpu"),
+    youtube_cookies: str = Form(""),
 ) -> dict[str, object]:
     """Download one supported external link and analyze it like an uploaded file."""
 
     session_dir: Path | None = None
+    cookie_file: Path | None = None
     try:
+        cookie_file = write_youtube_cookie_file(youtube_cookies)
         ensure_preview_dirs()
         session_id, session_dir, _ = create_analysis_session("linked-source.wav")
-        estimated_size = estimate_link_source_size_bytes(source_url)
+        estimated_size = estimate_link_source_size_bytes(source_url, cookie_file)
         if estimated_size is not None:
             reject_if_source_too_large(estimated_size, "This link")
             reject_if_storage_budget_exceeded(estimated_size, "This link")
         with acquire_download_slot():
-            source_path = download_audio_from_link(source_url, session_dir)
+            source_path = download_audio_from_link(source_url, session_dir, cookie_file)
         source_size_bytes = source_path.stat().st_size
         reject_if_source_too_large(source_size_bytes, "This link")
         reject_if_storage_budget_exceeded(source_size_bytes, "This link")
@@ -612,28 +617,46 @@ def analyze_link(
             {"error": "The link import timed out. Please retry with a shorter or more stable source."},
             status_code=504,
         )
-    except Exception as error:  # pragma: no cover - local analysis path
+    except ValueError as error:
         if session_dir is not None:
             shutil.rmtree(session_dir, ignore_errors=True)
+        return JSONResponse({"error": str(error)}, status_code=400)
+    except Exception as error:  # pragma: no cover - local download path
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        if is_youtube_auth_error(str(error)):
+            return JSONResponse(
+                {
+                    "error": "YouTube needs a fresh sign-in cookie to import this link.",
+                    "code": "youtube_auth_required",
+                },
+                status_code=403,
+            )
         return JSONResponse({"error": str(error)}, status_code=500)
+    finally:
+        if cookie_file is not None:
+            cookie_file.unlink(missing_ok=True)
 
 
 @router.post("/download-link")
 def download_link(
     source_url: str = Form(...),
+    youtube_cookies: str = Form(""),
 ) -> dict[str, object]:
     """Download a supported external link and return a playable original track URL."""
 
     session_dir: Path | None = None
+    cookie_file: Path | None = None
     try:
+        cookie_file = write_youtube_cookie_file(youtube_cookies)
         ensure_preview_dirs()
         session_id, session_dir, _ = create_analysis_session("linked-source.wav")
-        estimated_size = estimate_link_source_size_bytes(source_url)
+        estimated_size = estimate_link_source_size_bytes(source_url, cookie_file)
         if estimated_size is not None:
             reject_if_source_too_large(estimated_size, "This link")
             reject_if_storage_budget_exceeded(estimated_size, "This link", multiplier=1.0)
         with acquire_download_slot():
-            source_path = download_audio_from_link(source_url, session_dir)
+            source_path = download_audio_from_link(source_url, session_dir, cookie_file)
         source_size_bytes = source_path.stat().st_size
         reject_if_source_too_large(source_size_bytes, "This link")
         reject_if_storage_budget_exceeded(
@@ -668,10 +691,25 @@ def download_link(
             {"error": "The link import timed out. Please retry with a shorter or more stable source."},
             status_code=504,
         )
+    except ValueError as error:
+        if session_dir is not None:
+            shutil.rmtree(session_dir, ignore_errors=True)
+        return JSONResponse({"error": str(error)}, status_code=400)
     except Exception as error:  # pragma: no cover - local download path
         if session_dir is not None:
             shutil.rmtree(session_dir, ignore_errors=True)
+        if is_youtube_auth_error(str(error)):
+            return JSONResponse(
+                {
+                    "error": "YouTube needs a fresh sign-in cookie to import this link.",
+                    "code": "youtube_auth_required",
+                },
+                status_code=403,
+            )
         return JSONResponse({"error": str(error)}, status_code=500)
+    finally:
+        if cookie_file is not None:
+            cookie_file.unlink(missing_ok=True)
 
 
 @router.post("/analyze-session")

@@ -4,6 +4,11 @@ import { BACKEND_URL, DEMO_PROJECT_CACHE_KEY } from "./constants";
 import { renderFrontendLiveMixBlob } from "./export-live-mix";
 import { prepareAnalyzedSessionState, prepareLiveEngine } from "./project-session";
 import { createDefaultStemUiSettings } from "./settings";
+import {
+  YoutubeAuthRequiredError,
+  clearYoutubeCookies,
+  getStoredYoutubeCookies,
+} from "./youtube-cookies";
 import type { AnalyzeUploadResponse, LiveStemEngine, StemUiSettings } from "./types";
 
 type DemoCallbacks = {
@@ -86,6 +91,10 @@ export async function uploadAndAnalyzeTrack(
 export async function downloadSourceLink(sourceLink: string) {
   const formData = new FormData();
   formData.append("source_url", sourceLink.trim());
+  const cookies = getStoredYoutubeCookies();
+  if (cookies) {
+    formData.append("youtube_cookies", cookies);
+  }
   const response = await fetch(`${BACKEND_URL}/api/v1/audio/download-link`, {
     method: "POST",
     body: formData,
@@ -93,8 +102,16 @@ export async function downloadSourceLink(sourceLink: string) {
 
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as
-      | { error?: string; detail?: string }
+      | { error?: string; detail?: string; code?: string }
       | null;
+    if (payload?.code === "youtube_auth_required") {
+      // Saved cookies were rejected (expired or invalid): drop them and ask again.
+      if (cookies) clearYoutubeCookies();
+      throw new YoutubeAuthRequiredError(
+        payload.error ?? "YouTube needs a fresh sign-in cookie.",
+        Boolean(cookies),
+      );
+    }
     throw new Error(payload?.error ?? payload?.detail ?? "Link import failed.");
   }
 
