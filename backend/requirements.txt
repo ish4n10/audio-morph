@@ -8,4 +8,5 @@ spotdl
 torch
 python-multipart
 uvicorn
-yt-dlp==2026.6.9
+yt-dlp[default]==2026.12.6
+deno
