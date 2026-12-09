@@ -314,7 +314,7 @@ def download_spotify_audio(
     process_env["HOME"] = str(SPOTDL_HOME)
     process_env["USERPROFILE"] = str(SPOTDL_HOME)
     try:
-        subprocess.run(
+        result = subprocess.run(
             command,
             check=True,
             capture_output=True,
@@ -330,4 +330,13 @@ def download_spotify_audio(
         if "not a bot" in tail.lower() or "sign in" in tail.lower():
             raise RuntimeError(f"Sign in to confirm you're not a bot (cookies): {tail}") from error
         raise RuntimeError(f"Spotify import failed (spotdl exit {error.returncode}): {tail}") from error
-    return _latest_audio_file(output_dir)
+    try:
+        return _latest_audio_file(output_dir)
+    except FileNotFoundError as error:
+        output = "\n".join(
+            part.strip() for part in (result.stderr or "", result.stdout or "") if part.strip()
+        )
+        raise RuntimeError(
+            "Spotify import finished but produced no audio file. "
+            f"spotdl said: {output[-800:] or 'nothing'}"
+        ) from error
