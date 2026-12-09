@@ -5,6 +5,10 @@ from __future__ import annotations
 import os
 from threading import Thread
 
+from src.cpu_limits import limit_native_threads
+
+limit_native_threads()  # must run before numpy/torch are imported
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 

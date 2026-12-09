@@ -255,6 +255,10 @@ def separate_stems_with_demucs(
     from demucs.audio import convert_audio
 
     from .audio_io import load_audio
+    from .cpu_limits import container_cpu_count
+
+    # Size torch's pool to the container's CPU quota, not the host's core count.
+    torch.set_num_threads(container_cpu_count())
 
     working_sample_rate = 44_100
     audio, sample_rate = load_audio(
