@@ -177,7 +177,7 @@ def download_audio_from_link(
 
     if provider == "youtube":
         return download_youtube_audio(url, output_dir, cookie_file)
-    return download_spotify_audio(url, output_dir)
+    return download_spotify_audio(url, output_dir, cookie_file)
 
 
 def estimate_link_source_size_bytes(
@@ -286,7 +286,9 @@ def download_youtube_audio(
 
 
 
-def download_spotify_audio(url: str, output_dir: Path) -> Path:
+def download_spotify_audio(
+    url: str, output_dir: Path, cookie_file: Path | None = None
+) -> Path:
     """Download one Spotify track using spotDL's YouTube-backed resolution."""
 
     if shutil.which("spotdl") is None:
@@ -306,15 +308,26 @@ def download_spotify_audio(url: str, output_dir: Path) -> Path:
         "--output",
         output_template,
     ]
+    if cookie_file is not None:
+        command += ["--cookie-file", str(cookie_file)]
     process_env = os.environ.copy()
     process_env["HOME"] = str(SPOTDL_HOME)
     process_env["USERPROFILE"] = str(SPOTDL_HOME)
-    subprocess.run(
-        command,
-        check=True,
-        capture_output=True,
-        text=True,
-        env=process_env,
-        timeout=DOWNLOAD_TIMEOUT_SECONDS,
-    )
+    try:
+        subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=process_env,
+            timeout=DOWNLOAD_TIMEOUT_SECONDS,
+        )
+    except subprocess.CalledProcessError as error:
+        details = "\n".join(
+            part.strip() for part in (error.stderr or "", error.stdout or "") if part.strip()
+        )
+        tail = details[-800:] if details else "no output"
+        if "not a bot" in tail.lower() or "sign in" in tail.lower():
+            raise RuntimeError(f"Sign in to confirm you're not a bot (cookies): {tail}") from error
+        raise RuntimeError(f"Spotify import failed (spotdl exit {error.returncode}): {tail}") from error
     return _latest_audio_file(output_dir)

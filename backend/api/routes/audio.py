@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -47,6 +48,7 @@ from src.stem_analysis import (
     write_analysis_metadata,
 )
 
+LOGGER = logging.getLogger(__name__)
 router = APIRouter()
 
 PREVIEW_ROOT = Path(".api-temp")
@@ -563,6 +565,7 @@ async def analyze_upload(
     except Exception as error:  # pragma: no cover - local analysis path
         if session_dir is not None:
             shutil.rmtree(session_dir, ignore_errors=True)
+        LOGGER.exception("Audio request failed")
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
@@ -632,6 +635,7 @@ def analyze_link(
                 },
                 status_code=403,
             )
+        LOGGER.exception("Audio request failed")
         return JSONResponse({"error": str(error)}, status_code=500)
     finally:
         if cookie_file is not None:
@@ -706,6 +710,7 @@ def download_link(
                 },
                 status_code=403,
             )
+        LOGGER.exception("Audio request failed")
         return JSONResponse({"error": str(error)}, status_code=500)
     finally:
         if cookie_file is not None:
@@ -747,6 +752,7 @@ def analyze_existing_session(
     except BusyError as error:
         return JSONResponse({"error": str(error)}, status_code=429)
     except Exception as error:  # pragma: no cover - local analysis path
+        LOGGER.exception("Audio request failed")
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
@@ -976,6 +982,7 @@ def render_equalized_audio(
     except HTTPException:
         raise
     except Exception as error:  # pragma: no cover - local preview path
+        LOGGER.exception("Audio request failed")
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
@@ -1009,6 +1016,7 @@ def export_audio_mp3(
             detail=error.stderr.strip() or "ffmpeg failed during MP3 export.",
         ) from error
     except Exception as error:  # pragma: no cover - local export path
+        LOGGER.exception("Audio request failed")
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
@@ -1041,6 +1049,7 @@ def export_audio_wav(
     except HTTPException:
         raise
     except Exception as error:  # pragma: no cover - local export path
+        LOGGER.exception("Audio request failed")
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
@@ -1069,4 +1078,5 @@ async def transcode_frontend_mix(
             detail=error.stderr.strip() or "ffmpeg failed during MP3 export.",
         ) from error
     except Exception as error:  # pragma: no cover - local export path
+        LOGGER.exception("Audio request failed")
         return JSONResponse({"error": str(error)}, status_code=500)
